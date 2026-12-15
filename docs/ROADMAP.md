@@ -15,7 +15,7 @@
 | ID | Задача | Зависит от | Статус |
 | --- | --- | --- | --- |
 | TASK-001 | [Market Data Sources Research](research/MARKET_DATA_SOURCES.md) | — | BLOCKED |
-| TASK-002 | Universal Market Data Models | TASK-001 | NOT_STARTED |
+| TASK-002 | [Universal Market Data Models](DATA_SCHEMA.md) | Технические результаты TASK-001 | REVIEW |
 | TASK-003 | Project Initialization | TASK-002 | NOT_STARTED |
 | TASK-004 | Market Data Adapter Interface | TASK-003 | NOT_STARTED |
 | TASK-005 | WoW Forever Market Adapter | TASK-004 | NOT_STARTED |
@@ -30,7 +30,7 @@
 
 Статусы — `NOT_STARTED`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Используй `REVIEW`, если работа технически завершена и ожидает проверки владельца. Для `DONE` проверь критерии приёмки.
 
-По TASK-001 подтверждены текущие агрегаты и доступная история для EU. Долгосрочное хранение и ML для выбранного кандидата требуют прояснения условий. Прямая проверка рыночного API Blizzard требует OAuth. [Решение и ограничения](decisions/ADR-001-market-data-source.md). TASK-002 ожидает отдельного задания.
+По TASK-001 подтверждены текущие агрегаты и доступная история для EU. Долгосрочное хранение и ML для выбранного кандидата требуют прояснения условий. Прямая проверка рыночного API Blizzard требует OAuth. [Решение и ограничения](decisions/ADR-001-market-data-source.md). Владелец разрешил проектирование TASK-002 на подтверждённых технических результатах. Логическая модель вынесена на проверку. Приступать к TASK-003 по отдельному заданию.
 
 ## Критерии для машинного обучения
 
