@@ -14,7 +14,7 @@
 
 | ID | Задача | Зависит от | Статус |
 | --- | --- | --- | --- |
-| TASK-001 | Market Data Sources Research | — | NOT_STARTED |
+| TASK-001 | [Market Data Sources Research](research/MARKET_DATA_SOURCES.md) | — | BLOCKED |
 | TASK-002 | Universal Market Data Models | TASK-001 | NOT_STARTED |
 | TASK-003 | Project Initialization | TASK-002 | NOT_STARTED |
 | TASK-004 | Market Data Adapter Interface | TASK-003 | NOT_STARTED |
@@ -30,7 +30,7 @@
 
 Статусы — `NOT_STARTED`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Используй `REVIEW`, если работа технически завершена и ожидает проверки владельца. Для `DONE` проверь критерии приёмки.
 
-Первое задание по последовательности — TASK-001. Начало работы ожидает отдельного технического задания.
+По TASK-001 подтверждены текущие агрегаты и доступная история для EU. Долгосрочное хранение и ML для выбранного кандидата требуют прояснения условий. Прямая проверка рыночного API Blizzard требует OAuth. [Решение и ограничения](decisions/ADR-001-market-data-source.md). TASK-002 ожидает отдельного задания.
 
 ## Критерии для машинного обучения
 
