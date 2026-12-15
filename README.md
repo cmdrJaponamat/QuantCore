@@ -6,7 +6,8 @@
 
 - [Описание и цели](PROJECT.md)
 - [Архитектура](docs/ARCHITECTURE.md)
-- [План развития](docs/ROADMAP.md)
+- [План развития и статусы задач](docs/ROADMAP.md)
+- [Детальный план Phase 1](docs/PHASE_1.md)
 - [Схема и требования к данным](docs/DATA_SCHEMA.md)
 - [Журнал изменений](docs/CHANGELOG.md)
 - [Правила для ассистента](AGENTS.md)
