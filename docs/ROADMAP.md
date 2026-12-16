@@ -15,22 +15,24 @@
 | ID | Задача | Зависит от | Статус |
 | --- | --- | --- | --- |
 | TASK-001 | [Market Data Sources Research](research/MARKET_DATA_SOURCES.md) | — | BLOCKED |
-| TASK-002 | [Universal Market Data Models](DATA_SCHEMA.md) | Технические результаты TASK-001 | REVIEW |
-| TASK-003 | Project Initialization | TASK-002 | NOT_STARTED |
+| TASK-002 | [Universal Market Data Models](DATA_SCHEMA.md) | Технические результаты TASK-001 | DONE |
+| TASK-003 | [Project Initialization](tasks/TASK-003.md) | TASK-002 | REVIEW |
 | TASK-004 | Market Data Adapter Interface | TASK-003 | NOT_STARTED |
 | TASK-005 | WoW Forever Market Adapter | TASK-004 | NOT_STARTED |
 | TASK-006 | Data Storage Layer | TASK-004 | NOT_STARTED |
 | TASK-007 | Data Collector | TASK-005, TASK-006 | NOT_STARTED |
+| TASK-012 | Multi-Market Architecture Validation | TASK-007 и готовность компонентов для проверяемых сценариев | NOT_STARTED |
 | TASK-008 | Historical Data Backfill | TASK-007 | NOT_STARTED |
 | TASK-009 | Data Quality Engine | TASK-007 | NOT_STARTED |
 | TASK-010 | Collection Automation and Reliability | TASK-008, TASK-009 | NOT_STARTED |
 | TASK-011 | CLI and Monitoring | TASK-010 | NOT_STARTED |
-| TASK-012 | Multi-Market Architecture Validation | TASK-011 | NOT_STARTED |
-| TASK-013 | Phase 1 Integration Testing and Completion | TASK-012 | NOT_STARTED |
+| TASK-013 | Phase 1 Integration Testing and Completion | TASK-011, TASK-012 | NOT_STARTED |
 
 Статусы — `NOT_STARTED`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Используй `REVIEW`, если работа технически завершена и ожидает проверки владельца. Для `DONE` проверь критерии приёмки.
 
-По TASK-001 подтверждены текущие агрегаты и доступная история для EU. Долгосрочное хранение и ML для выбранного кандидата требуют прояснения условий. Прямая проверка рыночного API Blizzard требует OAuth. [Решение и ограничения](decisions/ADR-001-market-data-source.md). Владелец разрешил проектирование TASK-002 на подтверждённых технических результатах. Логическая модель и полный комплект спецификаций TASK-002 вынесены на проверку. Приступать к TASK-003 по отдельному заданию.
+Владелец принял TASK-002. TASK-001 остаётся `BLOCKED` по условиям использования данных. Дополнительное разрешение у Umbral Market запрашивать не планируется. Разработка инфраструктуры может продолжаться на синтетических данных. Долгосрочный архив WoW и обучение на данных с неподтверждёнными правами отложены. `UNKNOWN` не даёт разрешения. [Решение и ограничения](decisions/ADR-001-market-data-source.md)
+
+TASK-012 перенесена после TASK-007 для ранней проверки финансового адаптера на общих контрактах сборщика и хранилища. Начать можно при готовности компонентов для проверяемого сценария. TASK-011 больше не предшествует этой проверке. Сценарии с планировщиком и полным контролем качества проверяются после готовности TASK-009 и TASK-010. TASK-013 учитывает обе ветки.
 
 ## Критерии для машинного обучения
 

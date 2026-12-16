@@ -1,0 +1,55 @@
+# Environments, caches and builds
+.venv/
+venv/
+.uv-python/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+.envrc
+secrets/
+credentials.json
+*.secret
+*.pem
+*.key
+
+# Logs, databases, market datasets and temporary files
+logs/
+*.log
+/data/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite*
+*.duckdb
+*.duckdb.*
+*.parquet
+*.csv
+*.jsonl
+*.ndjson
+*.gz
+*.zip
+*.tmp
+*.swp
+*~
+
+# Reviewed synthetic fixtures can use exchange formats
+!/tests/fixtures/**/*.parquet
+!/tests/fixtures/**/*.csv
+!/tests/fixtures/**/*.jsonl
+!/tests/fixtures/**/*.ndjson
+!/tests/fixtures/**/*.gz
+!/tests/fixtures/**/*.zip
