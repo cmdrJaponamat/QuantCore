@@ -375,6 +375,7 @@ class MarketBarResult(AdapterResult):
                 or bar.instrument_variant_id not in variants | {None}
                 or bar.price_semantics is None
                 or bar.revision is not None
+                or bar.expires_at is not None
                 for bar in rows
             )
         ):

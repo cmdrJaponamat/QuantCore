@@ -173,6 +173,7 @@ class Collector:
                     result.usage_policy,
                     (),
                     received_at=result.response.received_at,
+                    retention_started_at=result.provenance.retention_started_at,
                     now=self._now(),
                     evidence=evidence,
                 )
@@ -343,7 +344,12 @@ class Collector:
         now = self._now()
         received_at = result.response.received_at
         expiry = authorize(
-            result.usage_policy, permissions, received_at=received_at, now=now, evidence=evidence
+            result.usage_policy,
+            permissions,
+            received_at=received_at,
+            retention_started_at=result.provenance.retention_started_at,
+            now=now,
+            evidence=evidence,
         )
         if isinstance(result, MarketBarResult):
             expiry = earliest(
@@ -353,6 +359,7 @@ class Collector:
                     result.usage_policy,
                     permissions,
                     received_at=received_at,
+                    retention_started_at=result.provenance.retention_started_at,
                     now=now,
                     evidence=evidence,
                 ),

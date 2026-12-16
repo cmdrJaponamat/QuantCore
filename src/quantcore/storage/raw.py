@@ -17,6 +17,7 @@ from pydantic import Field, StringConstraints, TypeAdapter, ValidationError
 from quantcore.adapters.base import AdapterResult
 from quantcore.core.models import DataUsagePolicy, DomainModel, Id, Instant
 from quantcore.storage.base import StorageError, StoragePolicyError
+from quantcore.storage.managed import file_info, managed_directory, root_identity, unlink_managed
 from quantcore.storage.policy import ConditionEvidence, StoragePermission, authorize, earliest
 
 _INSTANT = TypeAdapter(Instant)
@@ -45,6 +46,7 @@ class _RawEnvelope(DomainModel):
     receipt: RawReceipt
     policy: DataUsagePolicy
     body: bytes = Field(repr=False)
+    retention_started_at: Instant | None = None
 
 
 class RawArchive:
@@ -53,7 +55,7 @@ class RawArchive:
     def __init__(
         self, root: Path, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     ) -> None:
-        self._root = root.resolve()
+        self._root = root.absolute()
         self._clock = clock
         self._lock = RLock()
 
@@ -67,6 +69,7 @@ class RawArchive:
                 result.usage_policy,
                 (StoragePermission.RAW, StoragePermission.ARCHIVE),
                 received_at=response.received_at,
+                retention_started_at=result.provenance.retention_started_at,
                 now=now,
                 evidence=evidence,
             )
@@ -89,6 +92,12 @@ class RawArchive:
             ).encode()
             archive_id = sha256(key).hexdigest()
             target = self._path(archive_id)
+            try:
+                with managed_directory(self._root, create=True) as directory:
+                    if self._exists(directory, f"{archive_id}.retired"):
+                        raise StoragePolicyError("Удалённый архив Bronze нельзя получить повторно.")
+            except OSError as error:
+                raise StorageError("Каталог Bronze недоступен.") from error
             if target.is_symlink() or target.exists():
                 existing = self._load(archive_id)
                 receipt = existing.receipt
@@ -108,7 +117,13 @@ class RawArchive:
                 expires_at=expiry,
             )
             self._write(
-                target, _RawEnvelope(receipt=receipt, policy=result.usage_policy, body=body)
+                target,
+                _RawEnvelope(
+                    receipt=receipt,
+                    policy=result.usage_policy,
+                    body=body,
+                    retention_started_at=result.provenance.retention_started_at,
+                ),
             )
             return receipt
 
@@ -116,6 +131,13 @@ class RawArchive:
         self, archive_id: str, *, evidence: tuple[ConditionEvidence, ...] = ()
     ) -> tuple[RawReceipt, bytes]:
         with self._lock:
+            self._path(archive_id)
+            try:
+                with managed_directory(self._root) as directory:
+                    if self._exists(directory, f"{archive_id}.retired"):
+                        raise StoragePolicyError("Архив Bronze отозван.")
+            except OSError as error:
+                raise StorageError("Каталог Bronze недоступен.") from error
             envelope = self._load(archive_id)
             receipt = envelope.receipt
             authorize(
@@ -124,6 +146,7 @@ class RawArchive:
                 received_at=receipt.received_at,
                 now=_INSTANT.validate_python(self._clock()),
                 existing_expiry=receipt.expires_at,
+                retention_started_at=envelope.retention_started_at,
                 evidence=evidence,
             )
             return receipt, envelope.body
@@ -137,15 +160,106 @@ class RawArchive:
                 if re.fullmatch(r"[a-f0-9]{64}\.json\.gz", path.name)
             )
 
-    def cleanup_pending(self) -> int:
-        """Remove files left by a previous interrupted writer."""
+    @staticmethod
+    def _exists(directory: int, name: str) -> bool:
+        try:
+            file_info(directory, name)
+            return True
+        except FileNotFoundError:
+            return False
+
+    def retention_root_id(self) -> str | None:
+        try:
+            with managed_directory(self._root) as directory:
+                return root_identity(self._root, directory)
+        except FileNotFoundError:
+            return None
+
+    def retention_inventory(self) -> tuple[dict[str, RawReceipt], int]:
+        """Inspect checked envelopes, reporting unreadable or unsafe entries by count."""
         with self._lock:
-            removed = 0
-            for path in self._root.glob(".quantcore-raw-*.tmp"):
-                if not path.is_symlink() and path.is_file():
-                    path.unlink()
-                    removed += 1
-            return removed
+            receipts = {}
+            failures = 0
+            try:
+                with managed_directory(self._root) as directory:
+                    names = os.listdir(directory)
+            except FileNotFoundError:
+                return receipts, failures
+            for name in sorted(names):
+                if re.fullmatch(r"[a-f0-9]{64}\.json\.gz", name):
+                    archive_id = name.removesuffix(".json.gz")
+                    try:
+                        receipts[archive_id] = self._load(archive_id).receipt
+                    except StorageError:
+                        failures += 1
+            return receipts, failures
+
+    def retire(
+        self, archive_id: str, deadline: datetime, now: datetime, expected_root: str | None
+    ) -> int | None:
+        """Persist a replay tombstone, then unlink a verified expired envelope."""
+        name = self._path(archive_id).name
+        with self._lock:
+            if deadline > now:
+                raise StoragePolicyError("Срок хранения Bronze ещё не истёк.")
+            try:
+                with managed_directory(self._root) as directory:
+                    if (
+                        expected_root is not None
+                        and root_identity(self._root, directory) != expected_root
+                    ):
+                        raise StorageError("Каталог Bronze не соответствует журналу удаления.")
+                    if self._exists(directory, name):
+                        self._load(archive_id)
+                    marker = os.open(
+                        f"{archive_id}.retired",
+                        os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                        0o600,
+                        dir_fd=directory,
+                    )
+                    os.close(marker)
+                    os.fsync(directory)
+                    return unlink_managed(directory, name)
+            except FileNotFoundError:
+                if expected_root is not None:
+                    raise StorageError("Каталог из журнала удаления Bronze отсутствует.") from None
+                return None
+
+    def count_pending(self) -> int:
+        with self._lock:
+            try:
+                with managed_directory(self._root) as directory:
+                    return len(self._pending_names(directory))
+            except FileNotFoundError:
+                return 0
+            except OSError as error:
+                raise StorageError("Временные файлы Bronze недоступны.") from error
+
+    def cleanup_pending(self, *, limit: int | None = None) -> int:
+        """Remove temporary files left by an interrupted Bronze writer."""
+        with self._lock:
+            try:
+                with managed_directory(self._root) as directory:
+                    return sum(
+                        unlink_managed(directory, name) is not None
+                        for name in self._pending_names(directory)[:limit]
+                    )
+            except FileNotFoundError:
+                return 0
+            except OSError as error:
+                raise StorageError("Не удалось очистить временные файлы Bronze.") from error
+
+    @staticmethod
+    def _pending_names(directory: int) -> list[str]:
+        names = []
+        for name in sorted(os.listdir(directory)):
+            if name.startswith(".quantcore-raw-") and name.endswith(".tmp"):
+                try:
+                    file_info(directory, name)
+                except (FileNotFoundError, StorageError):
+                    continue
+                names.append(name)
+        return names
 
     def _path(self, archive_id: str) -> Path:
         if not re.fullmatch(r"[a-f0-9]{64}", archive_id):
@@ -153,12 +267,15 @@ class RawArchive:
         return self._root / f"{archive_id}.json.gz"
 
     def _load(self, archive_id: str) -> _RawEnvelope:
-        path = self._path(archive_id)
-        if path.is_symlink():
-            raise StorageError("Символьные ссылки в Bronze запрещены.")
+        name = self._path(archive_id).name
         try:
-            with gzip.open(path, "rb") as file:
-                envelope = _RawEnvelope.model_validate_json(file.read())
+            with managed_directory(self._root) as directory:
+                file_info(directory, name)
+                with os.fdopen(
+                    os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory), "rb"
+                ) as source:
+                    with gzip.GzipFile(fileobj=source, mode="rb") as file:
+                        envelope = _RawEnvelope.model_validate_json(file.read())
             receipt = envelope.receipt
             if (
                 receipt.archive_id != archive_id
@@ -173,26 +290,29 @@ class RawArchive:
     def _write(self, target: Path, envelope: _RawEnvelope) -> None:
         temporary = None
         try:
-            self._root.mkdir(parents=True, exist_ok=True)
-            with NamedTemporaryFile(
-                dir=self._root, prefix=".quantcore-raw-", suffix=".tmp", delete=False
-            ) as file:
-                temporary = Path(file.name)
-                with gzip.GzipFile(filename="", fileobj=file, mode="wb", mtime=0) as compressed:
-                    compressed.write(envelope.model_dump_json().encode())
-                file.flush()
-                os.fsync(file.fileno())
-            temporary.replace(target)
-            directory_fd = os.open(self._root, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
+            with managed_directory(self._root, create=True) as directory:
+                try:
+                    with NamedTemporaryFile(
+                        dir=f"/proc/self/fd/{directory}",
+                        prefix=".quantcore-raw-",
+                        suffix=".tmp",
+                        delete=False,
+                    ) as file:
+                        temporary = Path(file.name).name
+                        with gzip.GzipFile(
+                            filename="", fileobj=file, mode="wb", mtime=0
+                        ) as compressed:
+                            compressed.write(envelope.model_dump_json().encode())
+                        file.flush()
+                        os.fsync(file.fileno())
+                    root_fd = Path(f"/proc/self/fd/{directory}")
+                    (root_fd / temporary).replace(root_fd / target.name)
+                    os.fsync(directory)
+                finally:
+                    if temporary is not None:
+                        unlink_managed(directory, temporary)
         except OSError as error:
             raise StorageError("Не удалось атомарно сохранить JSON.gz.") from error
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
 
 
 def _reject_constant(value: str) -> None:

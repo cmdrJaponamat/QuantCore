@@ -46,6 +46,7 @@ class BarInput(DomainModel):
     provenance: DataProvenance
     available_at: Instant
     usage_policy: DataUsagePolicy
+    expires_at: Instant | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def check_origin(self) -> Self:
@@ -86,6 +87,7 @@ class MarketBar(DomainModel):
     coverage: Amount | None = Field(default=None, le=1)
     completeness: Completeness = Completeness.UNKNOWN
     inputs: tuple[BarInput, ...] = ()
+    expires_at: Instant | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @property
     def series_dimensions(self) -> tuple:

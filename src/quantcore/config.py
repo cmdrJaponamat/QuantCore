@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import PositiveInt, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     config_dir: Path = Path("configs")
     timezone: Literal["UTC"] = "UTC"
+    retention_batch_size: PositiveInt = 1000
+    retention_raw_dir: Path | None = None
+    retention_exports_dir: Path | None = None
 
     @field_validator("data_dir", "config_dir", mode="before")
     @classmethod

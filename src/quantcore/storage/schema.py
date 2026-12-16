@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from quantcore.storage.base import StoragePrecisionError
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 PRECISION = 38
 SCALE = 18
 DECIMAL_TYPE = f"DECIMAL({PRECISION}, {SCALE})"
@@ -54,8 +54,7 @@ CREATE TABLE market_snapshots (
     market_json JSON NOT NULL,
     catalog_json JSON,
     quality_issues_json JSON NOT NULL,
-    PRIMARY KEY (source_id, market_key, snapshot_id, revision),
-    FOREIGN KEY (source_id, first_response_id) REFERENCES source_responses (source_id, response_id)
+    PRIMARY KEY (source_id, market_key, snapshot_id, revision)
 );
 CREATE TABLE market_offer_observations (
     source_id VARCHAR NOT NULL,
@@ -76,9 +75,7 @@ CREATE TABLE market_offer_observations (
     active_listings_count BIGINT CHECK (active_listings_count >= 0),
     observation_state VARCHAR NOT NULL,
     data_quality_status VARCHAR NOT NULL,
-    PRIMARY KEY (source_id, market_key, snapshot_id, revision, source_instrument_mapping_id),
-    FOREIGN KEY (source_id, market_key, snapshot_id, revision)
-        REFERENCES market_snapshots (source_id, market_key, snapshot_id, revision)
+    PRIMARY KEY (source_id, market_key, snapshot_id, revision, source_instrument_mapping_id)
 );
 """
 
@@ -117,17 +114,14 @@ CREATE TABLE market_bars (
     PRIMARY KEY (bar_id, revision),
     UNIQUE (identity_key, revision),
     CHECK ((price_semantics IS NULL) = (price_metric IS NULL)),
-    CHECK (volume IS NULL OR volume_unit IS NOT NULL),
-    FOREIGN KEY (source_id, first_response_id) REFERENCES source_responses (source_id, response_id)
+    CHECK (volume IS NULL OR volume_unit IS NOT NULL)
 );
 CREATE TABLE bar_deliveries (
     source_id VARCHAR NOT NULL,
     response_id VARCHAR NOT NULL,
     bar_id VARCHAR NOT NULL,
     revision BIGINT NOT NULL,
-    PRIMARY KEY (source_id, response_id, bar_id),
-    FOREIGN KEY (bar_id, revision) REFERENCES market_bars (bar_id, revision),
-    FOREIGN KEY (source_id, response_id) REFERENCES source_responses (source_id, response_id)
+    PRIMARY KEY (source_id, response_id, bar_id)
 );
 """
 
@@ -179,3 +173,37 @@ def encode_decimal(value: Decimal | None) -> str | None:
     if "." in encoded:
         encoded = encoded.rstrip("0").rstrip(".")
     return encoded
+
+
+RETENTION_DDL = """
+CREATE TABLE IF NOT EXISTS retention_deadlines (
+    retention_key VARCHAR PRIMARY KEY,
+    expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE IF NOT EXISTS retention_dependencies (
+    child_key VARCHAR NOT NULL,
+    parent_key VARCHAR NOT NULL,
+    PRIMARY KEY (child_key, parent_key)
+);
+CREATE TABLE IF NOT EXISTS retention_raw_pending (
+    archive_id VARCHAR PRIMARY KEY,
+    expires_at TIMESTAMPTZ NOT NULL,
+    root_id VARCHAR
+);
+CREATE TABLE IF NOT EXISTS managed_exports (
+    artifact_id VARCHAR PRIMARY KEY,
+    root_id VARCHAR NOT NULL,
+    filename VARCHAR NOT NULL,
+    stage_name VARCHAR NOT NULL,
+    device BIGINT,
+    inode BIGINT,
+    mtime_ns BIGINT,
+    stage_device BIGINT NOT NULL,
+    stage_inode BIGINT NOT NULL,
+    expires_at TIMESTAMPTZ,
+    dependencies VARCHAR[] NOT NULL,
+    policies JSON NOT NULL,
+    status VARCHAR NOT NULL,
+    UNIQUE (root_id, filename)
+);
+"""

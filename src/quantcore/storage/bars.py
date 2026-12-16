@@ -211,8 +211,8 @@ def save_bar_versions(
 
 
 def bar_query(selection: StorageFilter, now: datetime) -> tuple[str, str, list]:
-    predicates = ["b.available_at <= ?"]
-    params: list = [min(selection.as_of, now) if selection.as_of else now]
+    predicates = ["b.available_at <= ?", "(d.expires_at IS NULL OR d.expires_at > ?)"]
+    params: list = [min(selection.as_of, now) if selection.as_of else now, now]
     for column in (
         "source_id",
         "market_segment_id",
@@ -236,7 +236,9 @@ def bar_query(selection: StorageFilter, now: datetime) -> tuple[str, str, list]:
     where = " AND ".join(predicates)
     cte = f"""
         WITH visible AS (
-            SELECT b.* FROM market_bars b WHERE {where}
+            SELECT b.*, d.expires_at AS retention_expiry
+            FROM market_bars b JOIN bar_deadlines d USING (bar_id, revision)
+            WHERE {where}
             QUALIFY row_number() OVER (PARTITION BY bar_id ORDER BY revision DESC) = 1
         )
     """
@@ -252,15 +254,19 @@ def read_bar_rows(
 ) -> tuple[MarketBar, ...]:
     cte, source, params = bar_query(selection, now)
     rows = db.execute(
-        f"""{cte} SELECT {BAR_SELECTION}, r.provenance_json {source}
+        f"""{cte} SELECT {BAR_SELECTION}, b.retention_expiry, r.provenance_json {source}
             ORDER BY b.open_time, b.bar_id""",
         params,
     ).fetchall()
     results = []
-    for *fields, provenance in rows:
+    for *fields, expiry, provenance in rows:
         values = dict(zip(READ_FIELDS, fields, strict=True))
         values["inputs"] = _INPUTS.validate_json(values["inputs"])
         results.append(
-            MarketBar(**values, provenance=DataProvenance.model_validate_json(provenance))
+            MarketBar(
+                **values,
+                expires_at=expiry,
+                provenance=DataProvenance.model_validate_json(provenance),
+            )
         )
     return tuple(results)

@@ -6,7 +6,7 @@ from enum import StrEnum
 
 from quantcore.core.bars import MarketBar
 from quantcore.core.enums import DataPermission
-from quantcore.core.models import DataUsagePolicy, DomainModel, Id, Instant, Label
+from quantcore.core.models import DataUsagePolicy, DomainModel, Id, Instant, Label, RetentionStart
 from quantcore.storage.base import StoragePolicyError
 
 
@@ -43,14 +43,19 @@ def authorize(
     now: datetime,
     evidence: tuple[ConditionEvidence, ...] = (),
     existing_expiry: datetime | None = None,
+    retention_started_at: datetime | None = None,
 ) -> datetime | None:
     if now < policy.valid_from or received_at > now:
         raise StoragePolicyError("Политика ещё не действует или время получения в будущем.")
-    expiry = earliest(
-        existing_expiry,
-        policy.valid_to,
-        received_at + policy.allowed_retention_period if policy.allowed_retention_period else None,
-    )
+    deadline = None
+    if policy.allowed_retention_period is not None:
+        start = received_at
+        if policy.retention_start == RetentionStart.SOURCE_EVENT:
+            if retention_started_at is None or retention_started_at > received_at:
+                raise StoragePolicyError("Не подтверждено исходное событие для срока хранения.")
+            start = retention_started_at
+        deadline = start + policy.allowed_retention_period
+    expiry = earliest(existing_expiry, policy.valid_to, deadline)
     for permission in permissions:
         state = getattr(policy, permission.value)
         if state == DataPermission.ALLOWED:
@@ -87,18 +92,30 @@ def authorize_derivation(
     received_at: datetime,
     now: datetime,
     evidence: tuple[ConditionEvidence, ...],
+    retention_started_at: datetime | None = None,
 ) -> datetime | None:
     inputs = [item for bar in bars for item in bar.inputs]
     if not inputs:
         return None
     required = (StoragePermission.DERIVED, *permissions)
-    deadlines = [authorize(policy, required, received_at=received_at, now=now, evidence=evidence)]
+    deadlines = [
+        authorize(
+            policy,
+            required,
+            received_at=received_at,
+            now=now,
+            evidence=evidence,
+            retention_started_at=retention_started_at,
+        )
+    ]
     for item in inputs:
         deadlines.append(
             authorize(
                 item.usage_policy,
                 required,
                 received_at=item.provenance.received_at,
+                retention_started_at=item.provenance.retention_started_at,
+                existing_expiry=item.expires_at,
                 now=now,
                 evidence=evidence,
             )

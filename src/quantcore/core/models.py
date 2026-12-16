@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from enum import StrEnum
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -255,6 +256,11 @@ class SourceInstrumentMapping(_SourceMapping):
         return self
 
 
+class RetentionStart(StrEnum):
+    RECEIVED_AT = "RECEIVED_AT"
+    SOURCE_EVENT = "SOURCE_EVENT"
+
+
 class DataUsagePolicy(DomainModel):
     usage_policy_id: Id
     source_id: Id
@@ -268,6 +274,11 @@ class DataUsagePolicy(DomainModel):
     evidence_reference: tuple[Label, ...] = ()
     restrictions: tuple[Label, ...] = ()
     allowed_retention_period: Annotated[timedelta, Field(gt=timedelta(0))] | None = None
+    retention_start: RetentionStart = Field(
+        default=RetentionStart.RECEIVED_AT,
+        exclude_if=lambda value: value == RetentionStart.RECEIVED_AT,
+    )
+    retention_scope: Id | None = Field(default=None, exclude_if=lambda value: value is None)
     raw_storage_allowed: DataPermission = DataPermission.UNKNOWN
     normalized_storage_allowed: DataPermission = DataPermission.UNKNOWN
     historical_archive_allowed: DataPermission = DataPermission.UNKNOWN
@@ -346,6 +357,9 @@ class DataProvenance(DomainModel):
     upstream_source_ids: tuple[Id, ...] = ()
     raw_checksum: Label | None = None
     provider_processed_at: Instant | None = None
+    retention_started_at: Instant | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class Price(DomainModel):

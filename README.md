@@ -118,6 +118,18 @@ uv run python scripts/collect_once.py --source ccxt --mode dry-run
 
 Команда запрашивает по пять часовых свечей для BTC/USD и ETH/USD и выводит JSON-отчёт для каждого ряда. Настройки `QUANTCORE_CCXT_*` перечислены в [примере окружения](.env.example). Для инструментов и таймфреймов используются JSON-массивы. `--db` задаёт путь для записи, если политика источника её разрешает. Для Kraken права на архив, экспорт и ML остаются неподтверждёнными. Публичный запуск обрабатывает данные в памяти. [Модель, ограничения и проверка](docs/tasks/TASK-012.md)
 
+## Диагностика срока хранения
+
+PLAN открывает существующую базу v4 только для чтения. EXECUTE удаляет просроченные данные и завершает прерванные файловые операции. Передавайте каталоги, которые использовались для записи. По умолчанию каталог управляемых Parquet совпадает с каталогом базы.
+
+```bash
+uv run --offline --locked python scripts/retention.py --db data/market.duckdb
+uv run --offline --locked python scripts/retention.py --mode execute --db data/market.duckdb --raw-dir data/bronze
+uv run --offline --locked python scripts/benchmark_retention.py
+```
+
+Настройки `QUANTCORE_RETENTION_BATCH_SIZE`, `QUANTCORE_RETENTION_RAW_DIR` и `QUANTCORE_RETENTION_EXPORTS_DIR` можно задать в `.env`. Параметры команды имеют приоритет. Отчёт возвращает JSON с числом операций и кодами ошибок. Код 0 обозначает завершённую операцию, 1 — частичный результат или оставшуюся очередь, 2 — ошибку входных данных или открытия базы. Продолжайте EXECUTE на том же каталоге, если в отчёте остались операции. Периодическое применение остаётся в TASK-010. [Миграция, файловые границы и физическое удаление](docs/decisions/ADR-015-retention-lifecycle.md)
+
 ## Документация проекта
 
 - [Описание и цели](PROJECT.md)

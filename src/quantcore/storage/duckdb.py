@@ -43,12 +43,26 @@ from quantcore.storage.base import (
     StorageStats,
     StoredSnapshot,
 )
+from quantcore.storage.deadlines import (
+    bound_deadline,
+    install_retention,
+    migrate_retention,
+    tighten_snapshot_responses,
+)
+from quantcore.storage.exports import managed_export_path, publish_export
 from quantcore.storage.policy import (
     ConditionEvidence,
     StoragePermission,
     authorize,
     authorize_derivation,
     earliest,
+)
+from quantcore.storage.raw import RawArchive
+from quantcore.storage.retention import (
+    RetentionMode,
+    RetentionOptions,
+    RetentionReport,
+    run_retention,
 )
 from quantcore.storage.schema import (
     BARS_DDL,
@@ -95,10 +109,17 @@ def _offer_values(offer: MarketOfferSnapshot) -> tuple:
 
 class DuckDBStorage:
     def __init__(
-        self, path: Path, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+        self,
+        path: Path,
+        *,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        managed_exports_root: Path | None = None,
+        allow_bounded_bars: bool = False,
     ) -> None:
         self._path = path
         self._clock = clock
+        self._managed_exports_root = managed_exports_root or path.parent
+        self._allow_bounded_bars = allow_bounded_bars
         self._lock = RLock()
         self._connection: duckdb.DuckDBPyConnection | None = None
 
@@ -140,13 +161,15 @@ class DuckDBStorage:
                         self._db.execute(
                             "INSERT INTO schema_metadata VALUES (TRUE, ?)", [SCHEMA_VERSION]
                         )
-                    elif row[0] == 1:
-                        self._db.execute(BARS_DDL)
+                        install_retention(self._db)
+                    elif row[0] in (1, 2, 3):
+                        if row[0] == 2:
+                            migrate_bars_v2(self._db)
+                        migrate_retention(self._db, row[0])
                         self._db.execute("UPDATE schema_metadata SET version = ?", [SCHEMA_VERSION])
-                    elif row[0] == 2:
-                        migrate_bars_v2(self._db)
-                        self._db.execute("UPDATE schema_metadata SET version = ?", [SCHEMA_VERSION])
-                    elif row[0] != SCHEMA_VERSION:
+                    elif row[0] == SCHEMA_VERSION:
+                        install_retention(self._db)
+                    else:
                         raise StorageError("Версия физической схемы DuckDB не поддерживается.")
             except (duckdb.Error, OSError, StorageError) as error:
                 self.close()
@@ -182,6 +205,7 @@ class DuckDBStorage:
                 result.usage_policy,
                 permissions,
                 received_at=result.response.received_at,
+                retention_started_at=result.provenance.retention_started_at,
                 now=now,
                 evidence=evidence,
             )
@@ -242,6 +266,20 @@ class DuckDBStorage:
             )
         )
         snapshot_id = snapshot.snapshot_id if snapshot else None
+        expiry = bound_deadline(self._db, ["response", source, response.response_id], expiry, now)
+        if snapshot_id is not None:
+            expiry = bound_deadline(
+                self._db, ["snapshot", source, market_key, snapshot_id], expiry, now
+            )
+            if expiry is not None:
+                tighten_snapshot_responses(self._db, source, market_key, snapshot_id, expiry)
+                self._db.execute(
+                    """
+                    UPDATE market_snapshots SET expires_at = least(expires_at, ?)
+                    WHERE source_id = ? AND market_key = ? AND snapshot_id = ?
+                """,
+                    [expiry, source, market_key, snapshot_id],
+                )
         delivery_fingerprint = _digest(
             (
                 payload,
@@ -302,12 +340,16 @@ class DuckDBStorage:
             if known is not None:
                 link = self._db.execute(
                     """
-                    SELECT snapshot_id, revision FROM market_snapshots
+                    SELECT snapshot_id, revision, expires_at FROM market_snapshots
                     WHERE source_id = ? AND market_key = ? AND snapshot_id = ? AND revision = ?
+                      AND (expires_at IS NULL OR expires_at > ?)
                 """,
-                    [source, market_key, known.snapshot_id, known.revision],
+                    [source, market_key, known.snapshot_id, known.revision, now],
                 ).fetchone()
-            known_id, known_revision = link if link is not None else (None, None)
+            known_id, known_revision, known_expiry = (
+                link if link is not None else (None, None, None)
+            )
+            expiry = earliest(expiry, known_expiry)
             self._insert_delivery(
                 result,
                 market_key,
@@ -482,6 +524,12 @@ class DuckDBStorage:
         provenance_json: str,
         delivery_fingerprint: str,
     ) -> None:
+        expiry = bound_deadline(
+            self._db,
+            ["response", result.market.source_id, result.response.response_id],
+            expiry,
+            now,
+        )
         self._db.execute(
             """
             INSERT INTO source_responses VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -551,7 +599,8 @@ class DuckDBStorage:
     ) -> tuple[str, list]:
         now = self._now()
         cutoff = min(selection.as_of, now) if selection.as_of is not None else now
-        conditions = ["available_at <= ?", "(expires_at IS NULL OR expires_at > ?)"]
+        expiry = "least(s.expires_at, scope.expires_at, receipt.expires_at)"
+        conditions = ["available_at <= ?", f"({expiry} IS NULL OR {expiry} > ?)"]
         params = [cutoff, now]
         for field, value in (
             ("source_id", selection.source_id),
@@ -570,7 +619,12 @@ class DuckDBStorage:
         return (
             f"""
             WITH visible AS (
-                SELECT * FROM market_snapshots
+                SELECT s.* REPLACE ({expiry} AS expires_at)
+                FROM market_snapshots s
+                LEFT JOIN effective_retention_deadlines scope ON scope.retention_key =
+                    retention_key(['snapshot', s.source_id, s.market_key, s.snapshot_id])
+                LEFT JOIN effective_retention_deadlines receipt ON receipt.retention_key =
+                    retention_key(['response', s.source_id, s.first_response_id])
                 WHERE {" AND ".join(conditions)}
                 QUALIFY row_number() OVER (
                     PARTITION BY source_id, market_key, snapshot_id
@@ -732,6 +786,7 @@ class DuckDBStorage:
                 result.usage_policy,
                 permissions,
                 received_at=response.received_at,
+                retention_started_at=result.provenance.retention_started_at,
                 now=now,
                 evidence=evidence,
             )
@@ -740,11 +795,15 @@ class DuckDBStorage:
                 result.usage_policy,
                 permissions,
                 received_at=response.received_at,
+                retention_started_at=result.provenance.retention_started_at,
                 now=now,
                 evidence=evidence,
             )
-            if expiry is not None or input_expiry is not None:
-                raise StoragePolicyError("Хранение свечей с TTL требует автоматического удаления.")
+            expiry = earliest(expiry, input_expiry)
+            if expiry is not None and not self._allow_bounded_bars:
+                raise StoragePolicyError(
+                    "Запись свечей с TTL требует действующего расписания очистки."
+                )
             prepared = prepare_bars(result)
             response_json = response.model_dump_json(
                 exclude={"raw_body", "raw_reference", "raw_checksum"}
@@ -769,6 +828,74 @@ class DuckDBStorage:
             )
             try:
                 with self._transaction():
+                    expiry = bound_deadline(
+                        self._db,
+                        ["response", result.market.source_id, response.response_id],
+                        expiry,
+                        now,
+                    )
+                    delivery_expiry = expiry
+                    for row in prepared:
+                        if row.bar.inputs:
+                            self._db.executemany(
+                                """
+                                INSERT INTO retention_dependencies VALUES (
+                                    retention_key(?::VARCHAR[]), retention_key(?::VARCHAR[])
+                                ) ON CONFLICT DO NOTHING
+                            """,
+                                [
+                                    (
+                                        ["response", result.market.source_id, response.response_id],
+                                        [
+                                            "response",
+                                            item.provenance.source_id,
+                                            item.provenance.response_id,
+                                        ],
+                                    )
+                                    for item in row.bar.inputs
+                                ],
+                            )
+                        inherited = [
+                            bound_deadline(
+                                self._db,
+                                [
+                                    "response",
+                                    item.provenance.source_id,
+                                    item.provenance.response_id,
+                                ],
+                                item.expires_at,
+                                now,
+                            )
+                            for item in row.bar.inputs
+                        ]
+                        actual = bound_deadline(
+                            self._db, ["bar", row.identity], earliest(expiry, *inherited), now
+                        )
+                        delivery_expiry = earliest(delivery_expiry, actual)
+                        if actual is not None:
+                            if not self._allow_bounded_bars:
+                                raise StoragePolicyError(
+                                    "Для свечей с TTL требуется канал очистки."
+                                )
+                            self._db.execute(
+                                """
+                                INSERT INTO retention_deadlines
+                                SELECT DISTINCT
+                                    retention_key(['response', d.source_id, d.response_id]), ?
+                                FROM bar_deliveries d JOIN market_bars b USING (bar_id, revision)
+                                WHERE b.identity_key = ?
+                                ON CONFLICT (retention_key) DO UPDATE
+                                SET expires_at = least(retention_deadlines.expires_at,
+                                                       excluded.expires_at)
+                            """,
+                                [actual, row.identity],
+                            )
+                    expiry = bound_deadline(
+                        self._db,
+                        ["response", result.market.source_id, response.response_id],
+                        delivery_expiry,
+                        now,
+                    )
                     previous = self._db.execute(
                         """
                         SELECT delivery_fingerprint,
@@ -835,7 +962,7 @@ class DuckDBStorage:
                         None,
                         None,
                         now,
-                        None,
+                        expiry,
                         response_json,
                         provenance_json,
                         fingerprint,
@@ -864,6 +991,9 @@ class DuckDBStorage:
             cte += """
                 , applied AS (
                     SELECT v.bar_id, v.revision, p.policy_json, r.received_at,
+                           v.retention_expiry,
+                           CAST(json_extract_string(r.provenance_json, '$.retention_started_at')
+                               AS TIMESTAMPTZ) AS started_at,
                            json_array_length(v.inputs) > 0 AS derived
                     FROM visible v JOIN bar_deliveries d USING (bar_id, revision)
                     JOIN source_responses r
@@ -874,17 +1004,19 @@ class DuckDBStorage:
                     SELECT v.bar_id, v.revision,
                            json_extract(i.value, '$.usage_policy'),
                            CAST(json_extract_string(i.value, '$.provenance.received_at')
+                               AS TIMESTAMPTZ), v.retention_expiry,
+                           CAST(json_extract_string(i.value, '$.provenance.retention_started_at')
                                AS TIMESTAMPTZ), TRUE
                     FROM visible v, json_each(v.inputs) i
                 )
             """
             policies = self._db.execute(
-                f"{cte} SELECT policy_json, min(received_at), bool_or(derived) "
-                "FROM applied GROUP BY policy_json",
+                f"{cte} SELECT policy_json, min(received_at), min(retention_expiry), "
+                "min(started_at), bool_or(derived) FROM applied GROUP BY policy_json",
                 params,
             ).fetchall()
             deadline = None
-            for body, received, derived in policies:
+            for body, received, existing, started_at, derived in policies:
                 permissions = (
                     StoragePermission.NORMALIZED,
                     StoragePermission.ARCHIVE,
@@ -898,6 +1030,8 @@ class DuckDBStorage:
                         DataUsagePolicy.model_validate_json(body),
                         permissions,
                         received_at=received,
+                        existing_expiry=existing,
+                        retention_started_at=started_at,
                         now=now,
                         evidence=evidence,
                     ),
@@ -913,7 +1047,16 @@ class DuckDBStorage:
                 {source}
                 ORDER BY b.open_time, b.bar_id
             """
-            self._copy_parquet(path, query, [*params, deadline])
+            dependencies = f"""
+                {cte}
+                SELECT retention_key(['bar', identity_key]) FROM visible
+                UNION SELECT retention_key(['response', source_id, first_response_id]) FROM visible
+                UNION SELECT retention_key([
+                     'response', json_extract_string(i.value, '$.provenance.source_id'),
+                     json_extract_string(i.value, '$.provenance.response_id')
+                ]) FROM visible v, json_each(v.inputs) i
+            """
+            self._export(path, query, [*params, deadline], deadline, dependencies, params, policies)
             return count[0]
 
     def has_archived_response(self, source_id: str, archive_id: str) -> bool:
@@ -930,6 +1073,43 @@ class DuckDBStorage:
                 ).fetchone()
                 is not None
             )
+
+    def retain(
+        self,
+        mode: RetentionMode = RetentionMode.PLAN,
+        *,
+        options: RetentionOptions | None = None,
+        raw: RawArchive | None = None,
+    ) -> RetentionReport:
+        with self._lock:
+            return run_retention(
+                self._db,
+                mode=RetentionMode(mode),
+                options=options or RetentionOptions(),
+                clock=self._now,
+                transaction=self._transaction,
+                raw=raw,
+                exports_root=self._managed_exports_root,
+            )
+
+    def open_existing_for_plan(self) -> None:
+        """A diagnostic plan never creates or migrates a database."""
+        with self._lock:
+            if self._connection is not None:
+                return
+            try:
+                self._connection = duckdb.connect(str(self._path), read_only=True)
+                self._db.execute("SET TimeZone = 'UTC'")
+                if self._db.execute("SELECT version FROM schema_metadata").fetchone() != (
+                    SCHEMA_VERSION,
+                ):
+                    raise StorageError("Для PLAN требуется существующая база актуальной версии.")
+                from quantcore.storage.deadlines import prepare_retention_views
+
+                prepare_retention_views(self._db)
+            except (duckdb.Error, StorageError) as error:
+                self.close()
+                raise StorageError("Не удалось открыть базу для PLAN.") from error
 
     def get_storage_stats(self) -> StorageStats:
         with self._lock:
@@ -974,7 +1154,9 @@ class DuckDBStorage:
                                     s.revision, s.expires_at
                     {source}
                 ), applied AS (
-                    SELECT s.*, p.policy_json, r.received_at
+                    SELECT s.*, p.policy_json, r.received_at,
+                           CAST(json_extract_string(r.provenance_json, '$.retention_started_at')
+                               AS TIMESTAMPTZ) AS started_at
                     FROM selected s JOIN source_responses r USING ({_KEY})
                     JOIN data_usage_policies p
                       ON p.source_id = r.source_id AND p.policy_id = r.policy_id
@@ -985,13 +1167,13 @@ class DuckDBStorage:
                 f"""
                 {selected}
                 SELECT policy_json, CAST(min(received_at) AS VARCHAR),
-                       CAST(min(expires_at) AS VARCHAR)
+                       CAST(min(expires_at) AS VARCHAR), min(started_at)
                 FROM applied GROUP BY policy_json
             """,
                 params,
             ).fetchall()
             authorization_expiry = None
-            for policy_json, received, expires in policies:
+            for policy_json, received, expires, started_at in policies:
                 policy = DataUsagePolicy.model_validate_json(policy_json)
                 deadline = authorize(
                     policy,
@@ -1001,6 +1183,7 @@ class DuckDBStorage:
                         StoragePermission.EXPORT,
                     ),
                     received_at=_INSTANT.validate_python(received),
+                    retention_started_at=started_at,
                     now=now,
                     evidence=evidence,
                     existing_expiry=_INSTANT.validate_python(expires) if expires else None,
@@ -1024,10 +1207,69 @@ class DuckDBStorage:
                        AS applicable_policies, s.market_json, {_OBSERVATION_SELECTION}
                 {source}
             """
-            self._copy_parquet(
-                path, query, [*params, authorization_expiry, *params[cte_argument_count:]]
+            dependencies = f"""
+                {selected}
+                SELECT retention_key(['snapshot', source_id, market_key, snapshot_id])
+                FROM selected
+            """
+            self._export(
+                path,
+                query,
+                [*params, authorization_expiry, *params[cte_argument_count:]],
+                authorization_expiry,
+                dependencies,
+                params,
+                policies,
             )
             return count
+
+    def _export(
+        self,
+        path: Path,
+        query: str,
+        params: list,
+        deadline: datetime | None,
+        dependency_query: str,
+        dependency_params: list,
+        policies: list,
+    ) -> None:
+        root = self._managed_exports_root
+        if root is not None and path.absolute().parent == root.absolute():
+            keys = [
+                key for (key,) in self._db.execute(dependency_query, dependency_params).fetchall()
+            ]
+            manifest = dumps([row[0] for row in policies])
+            try:
+                publish_export(
+                    self._db,
+                    root,
+                    path,
+                    deadline,
+                    keys,
+                    manifest,
+                    lambda stage: self._write_parquet(stage, query, params),
+                )
+            except (duckdb.Error, OSError) as error:
+                raise StorageError("Не удалось создать управляемый экспорт.") from error
+        elif deadline is not None:
+            raise StoragePolicyError("Экспорт с ограниченным сроком требует управляемого каталога.")
+        else:
+            self._copy_parquet(path, query, params)
+
+    def get_managed_export(self, filename: str) -> Path:
+        with self._lock:
+            if self._managed_exports_root is None:
+                raise StoragePolicyError("Управляемый каталог не настроен.")
+            try:
+                return managed_export_path(
+                    self._db, self._managed_exports_root, filename, self._now()
+                )
+            except OSError as error:
+                raise StorageError("Управляемый экспорт отсутствует или недоступен.") from error
+
+    def _write_parquet(self, path: Path, query: str, params: list) -> None:
+        sql_path = str(path).replace("'", "''")
+        self._db.execute(f"COPY ({query}) TO '{sql_path}' (FORMAT PARQUET)", params)
 
     def _copy_parquet(self, path: Path, query: str, params: list) -> None:
         if path.exists() or path.is_symlink():
@@ -1036,11 +1278,7 @@ class DuckDBStorage:
         try:
             with NamedTemporaryFile(dir=path.parent, suffix=".parquet", delete=False) as file:
                 temporary = Path(file.name)
-            sql_path = str(temporary).replace("'", "''")
-            self._db.execute(
-                f"COPY ({query}) TO '{sql_path}' (FORMAT PARQUET)",
-                params,
-            )
+            self._write_parquet(temporary, query, params)
             temporary.chmod(0o600)
             path.hardlink_to(temporary)
         except (duckdb.Error, OSError) as error:

@@ -900,3 +900,126 @@ def test_v2_migration_rollback_replay_and_new_revision(monkeypatch, tmp_path, ma
             ).fetchall()
             == old_rows
         )
+
+
+def test_bar_retention_revisions_and_inherited_response_deadline(tmp_path, market):
+    from quantcore.storage.retention import RetentionMode, RetentionStatus
+
+    crypto, exchange, times = market
+    feed = SyntheticBars(crypto)
+    feed.policy = feed.policy.model_copy(
+        update={
+            "allowed_retention_period": 2 * HOUR,
+            "derived_data_allowed": DataPermission.ALLOWED,
+        }
+    )
+    first = feed.fetch_bars(request(feed))
+    now = times[0]
+    export = tmp_path / "finite.parquet"
+    with DuckDBStorage(
+        tmp_path / "bars.db", clock=lambda: times[0], allow_bounded_bars=True
+    ) as storage:
+        storage.save_bars(first)
+        times[0] += timedelta(minutes=10)
+        exchange.rows = [row(close="1300")]
+        assert storage.save_bars(feed.fetch_bars(request(feed))).new_revisions == 1
+        upstream = BarInput(
+            observation_id="observed-raw-input",
+            provenance=first.provenance,
+            available_at=first.provenance.received_at,
+            usage_policy=feed.policy,
+        )
+        feed.policy = feed.policy.model_copy(
+            update={"usage_policy_id": "unbounded-derived-output", "allowed_retention_period": None}
+        )
+        derived = synthetic_series(
+            feed,
+            "ITEM/COPPER",
+            price_semantics=PriceSemantics.OFFER_BASED,
+            price_metric=StandardPriceMetric.MINIMUM_OFFER,
+            aggregation_method="observed-ohlc",
+            aggregation_version="1",
+            volume=None,
+            volume_unit=None,
+            inputs=(upstream,),
+        )
+        storage.save_bars(derived)
+        assert {bar.expires_at for bar in storage.read_bars()} == {now + 2 * HOUR}
+        assert storage.export_bars_parquet(export) == 2
+        times[0] = now + 2 * HOUR
+        assert storage.read_bars(BarFilter(as_of=now)) == ()
+        assert storage.export_bars_parquet(tmp_path / "expired.parquet") == 0
+        with pytest.raises(StoragePolicyError):
+            storage.get_managed_export(export.name)
+        assert storage.retain().expired_records == 9
+        cleanup = storage.retain(RetentionMode.EXECUTE)
+        assert cleanup.status == RetentionStatus.COMPLETE
+        assert cleanup.deleted_records == 9 and cleanup.deleted_files == 1
+        with pytest.raises(StoragePolicyError):
+            storage.save_bars(feed.fetch_bars(request(feed)))
+
+
+def test_late_upstream_bound_hides_managed_export(tmp_path, market):
+    from quantcore.storage.retention import RetentionMode, RetentionStatus
+
+    crypto, _, times = market
+    feed = SyntheticBars(crypto)
+    feed.policy = feed.policy.model_copy(update={"derived_data_allowed": DataPermission.ALLOWED})
+    export = tmp_path / "derived-late-policy.parquet"
+    with DuckDBStorage(
+        tmp_path / "bars.db", clock=lambda: times[0], allow_bounded_bars=True
+    ) as storage:
+        first = feed.fetch_bars(request(feed))
+        storage.save_bars(first)
+        upstream = BarInput(
+            observation_id="upstream-version",
+            provenance=first.provenance,
+            available_at=first.provenance.received_at,
+            usage_policy=first.usage_policy,
+        )
+        derived = synthetic_series(
+            feed,
+            "ITEM/COPPER",
+            price_semantics=PriceSemantics.OFFER_BASED,
+            price_metric=StandardPriceMetric.MINIMUM_OFFER,
+            volume=None,
+            volume_unit=None,
+            aggregation_method="observed-ohlc",
+            aggregation_version="1",
+            inputs=(upstream,),
+        )
+        storage.save_bars(derived)
+        next_hop = BarInput(
+            observation_id="derived-version",
+            provenance=derived.provenance,
+            available_at=derived.provenance.received_at,
+            usage_policy=derived.usage_policy,
+        )
+        transitive = synthetic_series(
+            feed,
+            "OTHER-ITEM/COPPER",
+            price_semantics=PriceSemantics.OFFER_BASED,
+            price_metric=StandardPriceMetric.MEDIAN_OFFER,
+            volume=None,
+            volume_unit=None,
+            aggregation_method="observed-ohlc",
+            aggregation_version="1",
+            inputs=(next_hop,),
+        )
+        storage.save_bars(transitive)
+        assert (
+            storage.export_bars_parquet(
+                export, BarFilter(price_semantics=PriceSemantics.OFFER_BASED)
+            )
+            == 2
+        )
+        feed.policy = feed.policy.model_copy(
+            update={"usage_policy_id": "limited-retry", "allowed_retention_period": HOUR}
+        )
+        assert storage.save_bars(feed.fetch_bars(request(feed))).status == SaveStatus.DUPLICATE
+        times[0] += HOUR
+        assert storage.read_bars() == ()
+        with pytest.raises(StoragePolicyError):
+            storage.get_managed_export(export.name)
+        assert storage.retain(RetentionMode.EXECUTE).status == RetentionStatus.COMPLETE
+        assert not export.exists()
