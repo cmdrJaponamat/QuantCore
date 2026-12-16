@@ -1023,3 +1023,68 @@ def test_late_upstream_bound_hides_managed_export(tmp_path, market):
             storage.get_managed_export(export.name)
         assert storage.retain(RetentionMode.EXECUTE).status == RetentionStatus.COMPLETE
         assert not export.exists()
+
+
+def test_kraken_backfill_clips_window_and_preserves_open_bar(tmp_path, market):
+    from quantcore.backfill.checkpoints import CheckpointStore
+    from quantcore.backfill.engine import BackfillEngine
+    from quantcore.backfill.models import BackfillRequest, BackfillStatus, GapReason, TimeRange
+    from quantcore.core.enums import MarketDataType
+
+    crypto, exchange, times = market
+    old = OPEN - 722 * HOUR
+    spec = BackfillRequest(
+        market=crypto.market_mapping,
+        instruments=(SYMBOL,),
+        data_type=MarketDataType.MARKET_BAR,
+        resolution=Resolution.HOURLY,
+        interval=TimeRange(start=old, end=OPEN + HOUR),
+        mode=CollectionMode.DRY_RUN,
+        batch_size=720,
+        request_budget=4,
+    )
+
+    def rows_in_window(symbol, timeframe, since, limit):
+        original_calls.append((symbol, timeframe, since, limit))
+        current_start_ms = int(OPEN.timestamp() * 1000)
+        if since < current_start_ms:
+            # One known older candle and no records for the other intervals.
+            return [row(OPEN - HOUR)]
+        return [[*row(), False]]
+
+    original_calls = []
+    exchange.fetch_ohlcv = rows_in_window
+    runner = BackfillEngine(
+        crypto, checkpoints=CheckpointStore(tmp_path / "jobs"), clock=lambda: times[0]
+    )
+    report = runner.run(spec)
+    assert report.status == BackfillStatus.PARTIAL
+    assert report.requests_performed == 2 and report.provisional_intervals == 1
+    assert report.available_range.start == OPEN - HOUR
+    assert report.source_window.start == OPEN - 720 * HOUR
+    assert report.gaps[0].reason == GapReason.OUTSIDE_SOURCE_WINDOW
+    assert original_calls[0][2] == int((OPEN - 720 * HOUR).timestamp() * 1000)
+
+    synthetic = SyntheticBars(crypto)
+    synthetic.history_limits = crypto.history_limits
+    exchange.fetch_ohlcv = lambda *_: [[*row(), False]]
+    with DuckDBStorage(tmp_path / "bars.db", clock=lambda: times[0]) as storage:
+        persisted = BackfillEngine(
+            synthetic,
+            storage=storage,
+            checkpoints=CheckpointStore(tmp_path / "synthetic-jobs"),
+            clock=lambda: times[0],
+        ).run(
+            spec.model_copy(
+                update={
+                    "market": synthetic.market_mapping,
+                    "interval": TimeRange(start=OPEN, end=OPEN + HOUR),
+                    "mode": CollectionMode.PERSIST,
+                    "batch_size": 1,
+                }
+            )
+        )
+        assert persisted.status == BackfillStatus.PARTIAL and persisted.observations_stored == 1
+        (stored,) = storage.read_bars()
+        assert not stored.is_closed and stored.open == Decimal(PRICE)
+        assert stored.available_at == times[0]

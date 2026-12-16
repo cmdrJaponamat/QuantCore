@@ -13,7 +13,12 @@ from typing import Self
 import duckdb
 from pydantic import TypeAdapter
 
-from quantcore.adapters.base import InstrumentCatalog, MarketBarResult, SnapshotResult
+from quantcore.adapters.base import (
+    HistoryResult,
+    InstrumentCatalog,
+    MarketBarResult,
+    SnapshotResult,
+)
 from quantcore.core.bars import MarketBar
 from quantcore.core.models import (
     DataProvenance,
@@ -41,6 +46,7 @@ from quantcore.storage.base import (
     StorageFilter,
     StoragePolicyError,
     StorageStats,
+    StoredHistory,
     StoredSnapshot,
 )
 from quantcore.storage.deadlines import (
@@ -50,6 +56,7 @@ from quantcore.storage.deadlines import (
     tighten_snapshot_responses,
 )
 from quantcore.storage.exports import managed_export_path, publish_export
+from quantcore.storage.history import prepare_history, read_history_rows, save_history_versions
 from quantcore.storage.policy import (
     ConditionEvidence,
     StoragePermission,
@@ -166,6 +173,9 @@ class DuckDBStorage:
                         if row[0] == 2:
                             migrate_bars_v2(self._db)
                         migrate_retention(self._db, row[0])
+                        self._db.execute("UPDATE schema_metadata SET version = ?", [SCHEMA_VERSION])
+                    elif row[0] == 4:
+                        install_retention(self._db)
                         self._db.execute("UPDATE schema_metadata SET version = ?", [SCHEMA_VERSION])
                     elif row[0] == SCHEMA_VERSION:
                         install_retention(self._db)
@@ -514,7 +524,7 @@ class DuckDBStorage:
 
     def _insert_delivery(
         self,
-        result: SnapshotResult | MarketBarResult,
+        result: SnapshotResult | MarketBarResult | HistoryResult,
         market_key: str,
         snapshot_id: str | None,
         revision: int | None,
@@ -970,6 +980,118 @@ class DuckDBStorage:
                     return save_bar_versions(self._db, result, prepared, now)
             except duckdb.Error as error:
                 raise StorageError("Запись свечей в DuckDB отменена.") from error
+
+    def backfill_target(self) -> tuple[str, str | None]:
+        """Opaque checkpoint binding, without creating or opening the market database."""
+        path = self._path.resolve()
+        location = sha256(str(path).encode()).hexdigest()[:32]
+        try:
+            attributes = path.stat()
+        except FileNotFoundError:
+            return location, None
+        except OSError as error:
+            raise StorageError("Не удалось подтвердить идентичность базы импорта.") from error
+        generation = sha256(f"{attributes.st_dev}:{attributes.st_ino}".encode()).hexdigest()[:32]
+        return location, generation
+
+    def save_history(
+        self, result: HistoryResult, *, evidence: tuple[ConditionEvidence, ...] = ()
+    ) -> SaveResult:
+        with self._lock:
+            now = self._now()
+            response = result.response
+            expiry = authorize(
+                result.usage_policy,
+                (StoragePermission.NORMALIZED, StoragePermission.ARCHIVE),
+                received_at=response.received_at,
+                retention_started_at=result.provenance.retention_started_at,
+                now=now,
+                evidence=evidence,
+            )
+            if expiry is not None:
+                raise StoragePolicyError("Исторический импорт с TTL требует расписания очистки.")
+            if response.bronze_archive_id is not None:
+                raise StoragePolicyError("Исторический импорт не прикрепляет исходный архив.")
+            prepared = prepare_history(result)
+            source = result.market.source_id
+            response_json = response.model_dump_json(
+                exclude={"raw_body", "raw_reference", "raw_checksum"}
+            )
+            provenance_json = result.provenance.model_dump_json(exclude={"raw_checksum"})
+            digest = _digest(
+                (
+                    "OFFER_HISTORY",
+                    response_json,
+                    provenance_json,
+                    result.usage_policy.model_dump(mode="json"),
+                    [
+                        (
+                            row.key,
+                            row.fingerprint,
+                            (
+                                row.observation.available_at.isoformat()
+                                if row.observation.available_at
+                                else None
+                            ),
+                        )
+                        for row in prepared
+                    ],
+                    result.request.model_dump(mode="json"),
+                )
+            )
+            try:
+                with self._transaction():
+                    previous = self._db.execute(
+                        """
+                        SELECT delivery_fingerprint FROM source_responses
+                        WHERE source_id = ? AND response_id = ?
+                    """,
+                        [source, response.response_id],
+                    ).fetchone()
+                    self._ensure_policy(result.usage_policy)
+                    keys = [row.key for row in prepared]
+                    blocked = self._db.execute(
+                        """
+                        SELECT EXISTS (
+                            SELECT 1 FROM retention_deadlines d
+                            JOIN unnest(?::VARCHAR[]) k(key)
+                              ON d.retention_key = retention_key(['history', k.key])
+                        ) OR EXISTS (
+                            SELECT 1 FROM history_deadlines
+                            WHERE expires_at IS NOT NULL
+                              AND history_id IN (SELECT unnest(?::VARCHAR[]))
+                        )
+                    """,
+                        [keys, keys],
+                    ).fetchone()[0]
+                    if blocked:
+                        raise StoragePolicyError("Повтор истории не отменяет обязательный TTL.")
+                    if previous is not None:
+                        if previous[0] != digest:
+                            raise StorageConflictError("Идентификатор исторической доставки занят.")
+                        return SaveResult(
+                            status=SaveStatus.DUPLICATE,
+                            duplicates=len(prepared),
+                            rejected=response.records_rejected or 0,
+                        )
+                    self._insert_delivery(
+                        result,
+                        _market_key(result.market),
+                        None,
+                        None,
+                        now,
+                        expiry,
+                        response_json,
+                        provenance_json,
+                        digest,
+                    )
+                    return save_history_versions(self._db, result, prepared, now)
+            except duckdb.Error as error:
+                raise StorageError("Запись исторических агрегатов отменена.") from error
+
+    def read_history(self, selection: StorageFilter | None = None) -> tuple[StoredHistory, ...]:
+        with self._lock:
+            return read_history_rows(self._db, selection or StorageFilter(), self._now())
 
     def read_bars(self, selection: StorageFilter | None = None) -> tuple[MarketBar, ...]:
         with self._lock:

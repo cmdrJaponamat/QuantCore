@@ -1,15 +1,17 @@
 """Synchronous interfaces and response contracts for market adapters."""
 
 from abc import ABC, abstractmethod
+from datetime import timedelta
 from typing import Self
 
 from pydantic import Field, StrictBool, model_validator
 
-from quantcore.core.bars import MarketBar, aligned
+from quantcore.core.bars import BAR_PERIODS, MarketBar, aligned
 from quantcore.core.enums import (
     AvailabilityBasis,
     Completeness,
     DataPermission,
+    MarketDataType,
     ObservationState,
     Operation,
     PeriodStatus,
@@ -87,11 +89,21 @@ class SnapshotRequest(MarketRequest):
     known_snapshot: SnapshotIdentity | None = None
 
 
+class HistoryLimits(DomainModel):
+    max_records: Count = Field(ge=1)
+    recent_intervals: Count | None = Field(default=None, ge=1)
+    server_time_range: StrictBool
+    cursor_pagination: StrictBool = False
+    min_request_interval: timedelta | None = Field(default=None, ge=timedelta(0))
+
+
 class HistoryRequest(MarketRequest):
     instrument: SourceInstrumentMapping
     period_start: Instant
     period_end: Instant
     resolution: Resolution
+    limit: Count | None = Field(default=None, ge=1)
+    cursor: Id | None = Field(default=None, max_length=512)
 
     @model_validator(mode="after")
     def check_scope(self) -> Self:
@@ -112,6 +124,8 @@ class MarketBarRequest(MarketRequest):
     limit: Count = Field(ge=1)
     start: Instant | None = None
     end: Instant | None = None
+    include_open: StrictBool = False
+    cursor: Id | None = Field(default=None, max_length=512)
 
     @model_validator(mode="after")
     def check_range(self) -> Self:
@@ -143,6 +157,7 @@ class HistoricalPriceObservation(DomainModel):
     period_status: PeriodStatus
     is_final: StrictBool | None = None
     revision: Revision
+    observed_at: Instant | None = None
     published_at: Instant | None = None
     available_at: Instant | None = None
     availability_basis: AvailabilityBasis = AvailabilityBasis.UNKNOWN
@@ -310,6 +325,19 @@ class HistoryResult(AdapterResult):
     request: HistoryRequest
     observations: tuple[HistoricalPriceObservation, ...]
     completeness: Completeness
+    next_cursor: Id | None = Field(
+        default=None, max_length=512, exclude_if=lambda value: value is None
+    )
+
+    @property
+    def status(self) -> SnapshotStatus:
+        if not self.observations and not self.response.records_rejected:
+            return SnapshotStatus.EMPTY
+        return (
+            SnapshotStatus.NEW
+            if self.completeness == Completeness.COMPLETE
+            else SnapshotStatus.PARTIAL
+        )
 
     @model_validator(mode="after")
     def check_history(self) -> Self:
@@ -317,11 +345,22 @@ class HistoryResult(AdapterResult):
             raise ValueError("история относится к другому рынку")
         if self.request.run_id != self.provenance.run_id:
             raise ValueError("история относится к другому запуску")
+        rows = self.observations
+        if len({row.period_start for row in rows}) != len(rows) or (
+            self.request.limit is not None and len(rows) > self.request.limit
+        ):
+            raise ValueError("историческая страница превышает лимит или содержит повтор интервала")
         if any(
             row.instrument != self.request.instrument
             or row.resolution != self.request.resolution
             or row.period_start < self.request.period_start
             or row.period_end > self.request.period_end
+            or not aligned(row.period_start, row.resolution)
+            or row.period_end - row.period_start != BAR_PERIODS[row.resolution]
+            or (
+                row.observed_at is not None
+                and not row.period_start <= row.observed_at < row.period_end
+            )
             or (
                 row.available_at is not None
                 and row.availability_basis
@@ -340,6 +379,9 @@ class MarketBarResult(AdapterResult):
     timeframe: Resolution
     observations: tuple[MarketBar, ...]
     catalog: InstrumentCatalog
+    next_cursor: Id | None = Field(
+        default=None, max_length=512, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def check_bars(self) -> Self:
@@ -399,6 +441,11 @@ class MarketDataAdapter(ABC):
 
     def get_capabilities(self) -> AdapterCapabilities:
         return self.source.capabilities
+
+    def history_limits(
+        self, data_type: MarketDataType, resolution: Resolution
+    ) -> HistoryLimits | None:
+        return None
 
     def get_instruments(self, request: MarketRequest) -> InstrumentCatalog:
         raise UnsupportedOperationError(

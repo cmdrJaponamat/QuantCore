@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from quantcore.storage.base import StoragePrecisionError
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 PRECISION = 38
 SCALE = 18
 DECIMAL_TYPE = f"DECIMAL({PRECISION}, {SCALE})"
@@ -205,5 +205,31 @@ CREATE TABLE IF NOT EXISTS managed_exports (
     policies JSON NOT NULL,
     status VARCHAR NOT NULL,
     UNIQUE (root_id, filename)
+);
+"""
+
+HISTORY_DDL = """
+CREATE TABLE IF NOT EXISTS market_offer_history (
+    history_id VARCHAR NOT NULL,
+    revision BIGINT NOT NULL CHECK (revision > 0),
+    source_id VARCHAR NOT NULL,
+    market_segment_id VARCHAR,
+    source_market_mapping_id VARCHAR NOT NULL,
+    instrument_id VARCHAR,
+    source_instrument_mapping_id VARCHAR NOT NULL,
+    resolution VARCHAR NOT NULL,
+    period_start TIMESTAMPTZ NOT NULL,
+    available_at TIMESTAMPTZ NOT NULL,
+    first_response_id VARCHAR NOT NULL,
+    content_fingerprint VARCHAR NOT NULL,
+    observation_json JSON NOT NULL,
+    PRIMARY KEY (history_id, revision)
+);
+CREATE TABLE IF NOT EXISTS history_deliveries (
+    source_id VARCHAR NOT NULL,
+    response_id VARCHAR NOT NULL,
+    history_id VARCHAR NOT NULL,
+    revision BIGINT NOT NULL,
+    PRIMARY KEY (source_id, response_id, history_id)
 );
 """

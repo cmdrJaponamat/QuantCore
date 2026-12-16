@@ -6,7 +6,13 @@ from typing import TYPE_CHECKING, Protocol, Self
 
 from pydantic import model_validator
 
-from quantcore.adapters.base import InstrumentCatalog, MarketBarResult, SnapshotResult
+from quantcore.adapters.base import (
+    HistoricalPriceObservation,
+    HistoryResult,
+    InstrumentCatalog,
+    MarketBarResult,
+    SnapshotResult,
+)
 from quantcore.core.bars import MarketBar, PriceSemantics
 from quantcore.core.enums import Resolution, SnapshotStatus
 from quantcore.core.models import (
@@ -97,6 +103,25 @@ class StoredSnapshot(DomainModel):
     expires_at: Instant | None = None
     quality_issues: tuple[DataQualityIssue, ...] = ()
     catalog: InstrumentCatalog | None = None
+
+
+class StoredHistory(DomainModel):
+    observation: HistoricalPriceObservation
+    provenance: DataProvenance
+    usage_policy: DataUsagePolicy
+    ingested_at: Instant
+    available_at: Instant
+    expires_at: Instant | None = None
+
+
+class HistoryStorage(Protocol):
+    def initialize(self) -> None: ...
+
+    def save_history(
+        self, result: HistoryResult, *, evidence: tuple["ConditionEvidence", ...] = ()
+    ) -> SaveResult: ...
+
+    def read_history(self, selection: StorageFilter | None = None) -> tuple[StoredHistory, ...]: ...
 
 
 class StorageStats(DomainModel):

@@ -106,7 +106,7 @@ def test_configured_market_receives_expected_routes_and_settings() -> None:
         assert len(catalog.instruments) == 2
         assert len(catalog.variants) == 2
         assert catalog.mappings[2].source_variant_scope == VariantScope.UNKNOWN
-        assert not adapter.get_capabilities().supports_history
+        assert adapter.get_capabilities().supports_history
     assert paths == ["/api/houses", "/api/items", "/api/items"]
     with pytest.raises(ConfigurationError):
         adapter.health_check()

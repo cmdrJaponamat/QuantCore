@@ -74,6 +74,8 @@ _EXPIRED = """
         WHERE least(s.expires_at, d.expires_at) <= $cutoff
     ), expired_bars AS (
         SELECT bar_id, revision FROM bar_deadlines WHERE expires_at <= $cutoff
+    ), expired_history AS (
+        SELECT history_id, revision FROM history_deadlines WHERE expires_at <= $cutoff
     ), expired_responses AS (
         SELECT r.source_id, r.response_id,
                json_extract_string(r.response_json, '$.bronze_archive_id') AS archive_id,
@@ -96,11 +98,19 @@ def _counts(db: DuckDBPyConnection, now: datetime) -> tuple[int, int]:
             (SELECT count(*) FROM market_offer_observations) +
             (SELECT count(*) FROM market_bars) +
             (SELECT count(*) FROM source_responses) +
+            (SELECT count(*) FROM market_offer_history) +
+            (SELECT count(*) FROM history_deliveries) +
             (SELECT count(*) FROM bar_deliveries),
             (SELECT count(*) FROM expired_snapshots) +
             (SELECT count(*) FROM market_offer_observations JOIN expired_snapshots USING ({_KEY})) +
             (SELECT count(*) FROM expired_bars) +
             (SELECT count(*) FROM expired_responses) +
+            (SELECT count(*) FROM expired_history) +
+            (SELECT count(*) FROM history_deliveries d WHERE
+                EXISTS (SELECT 1 FROM expired_history h WHERE
+                    (h.history_id, h.revision) = (d.history_id, d.revision)) OR
+                EXISTS (SELECT 1 FROM expired_responses r WHERE
+                    (r.source_id, r.response_id) = (d.source_id, d.response_id))) +
             (SELECT count(*) FROM bar_deliveries d WHERE
                 EXISTS (SELECT 1 FROM expired_bars b WHERE
                     (b.bar_id, b.revision) = (d.bar_id, d.revision)) OR
@@ -120,12 +130,24 @@ def _delete_records(db: DuckDBPyConnection, now: datetime, batch: int) -> int:
         WHERE ({_KEY}) IN (SELECT {_KEY} FROM batch)""",
         {"cutoff": now, "batch_size": batch},
     )
+    db.execute(
+        """
+        INSERT INTO retention_deadlines
+        SELECT retention_key(['history', history_id]), min(expires_at)
+        FROM history_deadlines WHERE expires_at <= ? GROUP BY history_id
+        ON CONFLICT (retention_key) DO UPDATE
+        SET expires_at = least(retention_deadlines.expires_at, excluded.expires_at)
+        """,
+        [now],
+    )
     deleted = 0
     for table, related, key in (
         ("market_offer_observations", "expired_snapshots", _KEY),
         ("market_snapshots", "expired_snapshots", _KEY),
         ("bar_deliveries", "expired_bars", "bar_id, revision"),
         ("market_bars", "expired_bars", "bar_id, revision"),
+        ("history_deliveries", "expired_history", "history_id, revision"),
+        ("market_offer_history", "expired_history", "history_id, revision"),
     ):
         # Materialize the same ordered batch for parent and children before deleting rows.
         result = db.execute(
@@ -146,11 +168,13 @@ def _delete_records(db: DuckDBPyConnection, now: datetime, batch: int) -> int:
                           WHERE (s.source_id, s.first_response_id) = (r.source_id, r.response_id))
           AND NOT EXISTS (SELECT 1 FROM market_bars b
                           WHERE (b.source_id, b.first_response_id) = (r.source_id, r.response_id))
+          AND NOT EXISTS (SELECT 1 FROM market_offer_history h
+                          WHERE (h.source_id, h.first_response_id) = (r.source_id, r.response_id))
         ORDER BY r.source_id, r.response_id LIMIT $batch_size
         """,
         {"cutoff": now, "batch_size": batch},
     )
-    for table in ("bar_deliveries", "source_responses"):
+    for table in ("bar_deliveries", "history_deliveries", "source_responses"):
         deleted += db.execute(f"""
             DELETE FROM {table} WHERE (source_id, response_id) IN (
                 SELECT source_id, response_id FROM retention_response_batch
@@ -171,6 +195,15 @@ def _delete_records(db: DuckDBPyConnection, now: datetime, batch: int) -> int:
             SELECT 1 FROM bar_deliveries d ANTI JOIN market_bars b USING (bar_id, revision)
         ) OR EXISTS (
             SELECT 1 FROM bar_deliveries d
+            ANTI JOIN source_responses r USING (source_id, response_id)
+        ) OR EXISTS (
+            SELECT 1 FROM market_offer_history h ANTI JOIN source_responses r
+              ON r.source_id = h.source_id AND r.response_id = h.first_response_id
+        ) OR EXISTS (
+            SELECT 1 FROM history_deliveries d
+            ANTI JOIN market_offer_history h USING (history_id, revision)
+        ) OR EXISTS (
+            SELECT 1 FROM history_deliveries d
             ANTI JOIN source_responses r USING (source_id, response_id)
         ) OR EXISTS (
             SELECT 1 FROM source_responses r

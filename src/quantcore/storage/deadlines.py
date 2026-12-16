@@ -5,11 +5,12 @@ from datetime import datetime
 from duckdb import DuckDBPyConnection
 
 from quantcore.storage.base import StoragePolicyError
-from quantcore.storage.schema import BARS_DDL, DDL, RETENTION_DDL
+from quantcore.storage.schema import BARS_DDL, DDL, HISTORY_DDL, RETENTION_DDL
 
 
 def install_retention(db: DuckDBPyConnection) -> None:
     db.execute(RETENTION_DDL)
+    db.execute(HISTORY_DDL)
     prepare_retention_views(db)
 
 
@@ -39,6 +40,15 @@ def prepare_retention_views(db: DuckDBPyConnection) -> None:
             ON own.retention_key = retention_key(['bar', b.identity_key])
         LEFT JOIN effective_retention_deadlines origin
             ON origin.retention_key = retention_key(['response', b.source_id, b.first_response_id]);
+        CREATE OR REPLACE TEMP VIEW history_deadlines AS
+        SELECT h.history_id, h.revision, least(scope.expires_at, receipt.expires_at) AS expires_at
+        FROM market_offer_history h
+        LEFT JOIN effective_retention_deadlines scope
+            ON scope.retention_key = retention_key(['history', h.history_id])
+        LEFT JOIN effective_retention_deadlines receipt
+            ON receipt.retention_key = retention_key(
+                ['response', h.source_id, h.first_response_id]
+            );
     """)
 
 

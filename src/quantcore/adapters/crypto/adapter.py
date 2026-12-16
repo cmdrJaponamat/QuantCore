@@ -11,6 +11,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from quantcore.adapters.base import (
     HealthCheckResult,
+    HistoryLimits,
     InstrumentCatalog,
     MarketBarRequest,
     MarketBarResult,
@@ -35,6 +36,7 @@ from quantcore.core.enums import (
     MarketType,
     Operation,
     QualitySeverity,
+    Resolution,
     SnapshotStatus,
     SourceStatus,
     SourceType,
@@ -269,20 +271,35 @@ class CCXTMarketAdapter(MarketDataAdapter):
             completeness=Completeness.COMPLETE,
         )
 
+    def history_limits(
+        self, data_type: MarketDataType, resolution: Resolution
+    ) -> HistoryLimits | None:
+        if data_type != MarketDataType.MARKET_BAR or resolution not in self.config.timeframes:
+            return None
+        return HistoryLimits(
+            max_records=self.config.max_candles,
+            recent_intervals=KRAKEN_HISTORY_LIMIT + 1,
+            server_time_range=True,
+        )
+
     def fetch_bars(self, request: MarketBarRequest) -> MarketBarResult:
         operation = Operation.FETCH_BARS
         self._check_market(request, operation)
         period = BAR_PERIODS[request.timeframe]
+        now = self._now()
+        end_limit = now
+        if request.include_open:
+            end_limit = now - (now - _EPOCH) % period + period
         if (
             request.symbol not in self.config.symbols
             or request.timeframe not in self.source.capabilities.bar_resolutions
             or request.limit > self.config.max_candles
+            or request.cursor is not None
             or (
                 request.start is not None
                 and request.end is not None
                 and (
-                    request.end - request.start > period * request.limit
-                    or request.end > self._now()
+                    request.end - request.start > period * request.limit or request.end > end_limit
                 )
             )
         ):

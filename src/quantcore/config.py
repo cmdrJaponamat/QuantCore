@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     config_dir: Path = Path("configs")
     timezone: Literal["UTC"] = "UTC"
+    backfill_batch_size: PositiveInt = 200
+    backfill_request_budget: PositiveInt = 16
     retention_batch_size: PositiveInt = 1000
     retention_raw_dir: Path | None = None
     retention_exports_dir: Path | None = None

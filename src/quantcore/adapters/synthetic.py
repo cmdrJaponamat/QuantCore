@@ -8,13 +8,19 @@ from pydantic import TypeAdapter
 
 from quantcore.adapters.base import (
     HealthCheckResult,
+    HistoricalPriceObservation,
+    HistoryLimits,
+    HistoryRequest,
+    HistoryResult,
     InstrumentCatalog,
     MarketDataAdapter,
     MarketRequest,
     SnapshotRequest,
     SnapshotResult,
 )
+from quantcore.core.bars import BAR_PERIODS, aligned
 from quantcore.core.enums import (
+    AvailabilityBasis,
     Completeness,
     CoverageScope,
     DataPermission,
@@ -26,7 +32,9 @@ from quantcore.core.enums import (
     ObservationState,
     ObservationTimeBasis,
     Operation,
+    PeriodStatus,
     QualitySeverity,
+    Resolution,
     SnapshotStatus,
     SourceStatus,
     SourceType,
@@ -58,6 +66,7 @@ _DEFAULT_TIME = datetime(2026, 12, 16, 12, tzinfo=UTC)
 _FIXTURE_EPOCH = datetime(2020, 1, 1, tzinfo=UTC)
 _SOURCE_ID = "synthetic-auction"
 _SYNTHETIC = SourceType.SYNTHETIC
+_HISTORY_PAGE_SIZE = 256
 _INSTANT = TypeAdapter(Instant)
 
 
@@ -327,7 +336,7 @@ class SyntheticAdapter(MarketDataAdapter):
             catalog=catalog,
         )
 
-    def _response(self, request: SnapshotRequest) -> tuple[SourceResponse, DataProvenance]:
+    def _response(self, request: MarketRequest) -> tuple[SourceResponse, DataProvenance]:
         self._deliveries += 1
         delivery_scope = request.run_id or _SOURCE_ID
         response = SourceResponse(
@@ -390,4 +399,93 @@ class SyntheticAdapter(MarketDataAdapter):
                 provenance_id=snapshot.provenance_id,
             )
             for mapping, (price, quantity, count) in zip(mappings, rows, strict=True)
+        )
+
+
+class SyntheticHistoryAdapter(SyntheticAdapter):
+    """Deterministic historical fixture, opt-in independently of snapshot scenarios."""
+
+    @property
+    def source(self) -> DataSource:
+        source = super().source
+        caps = source.capabilities.model_copy(
+            update={
+                "history_resolutions": frozenset(BAR_PERIODS),
+                "data_types": source.capabilities.data_types | {MarketDataType.OFFER_HISTORY},
+            }
+        )
+        return source.model_copy(update={"capabilities": caps})
+
+    def history_limits(
+        self, data_type: MarketDataType, resolution: Resolution
+    ) -> HistoryLimits | None:
+        if data_type != MarketDataType.OFFER_HISTORY:
+            return None
+        return HistoryLimits(max_records=_HISTORY_PAGE_SIZE, server_time_range=True)
+
+    def fetch_history(self, request: HistoryRequest) -> HistoryResult:
+        operation = Operation.FETCH_HISTORY
+        self._check_market(request, operation)
+        if self._scenario == SyntheticScenario.TEMPORARY_ERROR:
+            raise SourceUnavailableError(source_id=_SOURCE_ID, operation=operation)
+        if self._scenario == SyntheticScenario.PERMANENT_ERROR:
+            raise AuthenticationError(source_id=_SOURCE_ID, operation=operation)
+        step = BAR_PERIODS[request.resolution]
+        count = (request.period_end - request.period_start) // step
+        if (
+            request.instrument not in self.get_instruments(request).mappings
+            or not aligned(request.period_start, request.resolution)
+            or not aligned(request.period_end, request.resolution)
+            or count > min(request.limit or _HISTORY_PAGE_SIZE, _HISTORY_PAGE_SIZE)
+            or request.cursor is not None
+        ):
+            raise ConfigurationError(source_id=_SOURCE_ID, operation=operation)
+        response, provenance = self._response(request)
+        response = response.model_copy(update={"endpoint": "/synthetic/history"})
+        provenance = provenance.model_copy(update={"endpoint": response.endpoint})
+        rows = []
+        for index in range(count):
+            start = request.period_start + step * index
+            if (
+                start > response.received_at
+                or self._scenario == SyntheticScenario.EMPTY
+                or (index % 2 and self._scenario == SyntheticScenario.PARTIAL)
+            ):
+                continue
+            end = start + step
+            opened = end > response.received_at
+            rows.append(
+                HistoricalPriceObservation(
+                    instrument=request.instrument,
+                    period_start=start,
+                    period_end=end,
+                    resolution=request.resolution,
+                    currency="COPPER",
+                    price_metrics={
+                        "minimum_offer_price": Decimal(1000 + (start - _FIXTURE_EPOCH) // step % 97)
+                    },
+                    quantity_metrics={"listed_quantity": Decimal(10)},
+                    aggregation_method={
+                        "minimum_offer_price": "synthetic-period-minimum",
+                        "listed_quantity": "synthetic-period-listed",
+                    },
+                    observation_state=ObservationState.OBSERVED,
+                    period_status=PeriodStatus.OPEN if opened else PeriodStatus.CLOSED,
+                    is_final=not opened,
+                    revision=1,
+                    available_at=response.received_at,
+                    availability_basis=AvailabilityBasis.CONSERVATIVE_RECEIPT,
+                )
+            )
+        return HistoryResult(
+            market=request.market,
+            source_type=_SYNTHETIC,
+            request=request,
+            response=response.model_copy(
+                update={"records_received": len(rows), "records_rejected": 0}
+            ),
+            usage_policy=self.usage_policy,
+            provenance=provenance,
+            observations=tuple(rows),
+            completeness=Completeness.COMPLETE if len(rows) == count else Completeness.PARTIAL,
         )

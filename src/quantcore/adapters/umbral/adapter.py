@@ -10,6 +10,9 @@ import httpx
 
 from quantcore.adapters.base import (
     HealthCheckResult,
+    HistoryLimits,
+    HistoryRequest,
+    HistoryResult,
     InstrumentCatalog,
     MarketDataAdapter,
     MarketRequest,
@@ -24,7 +27,9 @@ from quantcore.adapters.umbral.config import (
     SOURCE_ID,
     UmbralSettings,
 )
+from quantcore.adapters.umbral.history import decode_history, profile
 from quantcore.adapters.umbral.parser import ItemRow, ParsedItems, parse_items, verify_houses
+from quantcore.core.bars import BAR_PERIODS, aligned
 from quantcore.core.enums import (
     Completeness,
     CoverageScope,
@@ -37,13 +42,19 @@ from quantcore.core.enums import (
     ObservationTimeBasis,
     Operation,
     QualitySeverity,
+    Resolution,
     SnapshotStatus,
     SourceStatus,
     SourceType,
     VariantScope,
     VerificationStatus,
 )
-from quantcore.core.errors import ConfigurationError, InvalidResponseError
+from quantcore.core.errors import (
+    ConfigurationError,
+    InvalidResponseError,
+    RateLimitError,
+    SchemaMismatchError,
+)
 from quantcore.core.models import (
     AdapterCapabilities,
     DataProvenance,
@@ -78,6 +89,8 @@ class UmbralMarketAdapter(MarketDataAdapter):
     ) -> None:
         self.config = config if config is not None else UmbralSettings()
         self._client = UmbralClient(self.config, transport=transport, clock=clock)
+        self._clock = clock
+        self._history_retry_at: datetime | None = None
         self._source = DataSource(
             source_id=SOURCE_ID,
             source_key=SOURCE_ID,
@@ -89,7 +102,8 @@ class UmbralMarketAdapter(MarketDataAdapter):
             terms_url=_TERMS,
             attribution=ATTRIBUTION,
             capabilities=AdapterCapabilities(
-                data_types=frozenset({MarketDataType.OFFER_SNAPSHOT}),
+                data_types=frozenset({MarketDataType.OFFER_SNAPSHOT, MarketDataType.OFFER_HISTORY}),
+                history_resolutions=frozenset({Resolution.HOURLY, Resolution.DAILY}),
                 supports_snapshot=True,
                 supports_catalog=True,
                 requires_authentication=False,
@@ -131,6 +145,130 @@ class UmbralMarketAdapter(MarketDataAdapter):
                 "Указывать ссылку на страницу предмета при публикации его цены.",
                 "Перепродажа и публикация данных как собственного фида запрещены.",
                 "Право на долгосрочный архив и обучение остаётся неизвестным.",
+            ),
+        )
+
+    def history_limits(
+        self, data_type: MarketDataType, resolution: Resolution
+    ) -> HistoryLimits | None:
+        if data_type != MarketDataType.OFFER_HISTORY:
+            return None
+        _, count = profile(resolution)
+        return HistoryLimits(
+            max_records=count,
+            recent_intervals=count,
+            server_time_range=False,
+            min_request_interval=timedelta(seconds=self.config.history_request_interval_seconds),
+        )
+
+    def historical_instrument(self, item_id: str, bonus_key: str = "") -> SourceInstrumentMapping:
+        instrument = f"{_NAMESPACE}:item:{item_id}"
+        suffix = sha256(bonus_key.encode()).hexdigest() if bonus_key else "plain"
+        return SourceInstrumentMapping(
+            source_instrument_mapping_id=f"umbral:{instrument}:{suffix}",
+            source_id=SOURCE_ID,
+            source_instrument_namespace=_NAMESPACE,
+            source_instrument_id=item_id,
+            source_variant_scope=VariantScope.SPECIFIC if bonus_key else VariantScope.PLAIN,
+            source_bonus_key=bonus_key,
+            source_market_mapping_id=self.market_mapping.source_market_mapping_id,
+            instrument_id=instrument,
+            instrument_variant_id=f"{instrument}:umbral:{suffix}",
+            mapping_status=MappingStatus.UNVERIFIED,
+            valid_from=_REFERENCE_TIME,
+            evidence_reference=DOCUMENTATION,
+        )
+
+    def fetch_history(self, request: HistoryRequest) -> HistoryResult:
+        operation = Operation.FETCH_HISTORY
+        item = request.instrument
+        item_id = item.source_instrument_id
+        step = BAR_PERIODS[request.resolution]
+        period, max_rows = profile(request.resolution)
+        if (
+            request.market != self.market_mapping
+            or item.source_instrument_namespace != _NAMESPACE
+            or not item_id.isascii()
+            or not item_id.isdecimal()
+            or item_id.startswith("0")
+            or item.source_variant_scope not in (VariantScope.PLAIN, VariantScope.SPECIFIC)
+            or not aligned(request.period_start, request.resolution)
+            or not aligned(request.period_end, request.resolution)
+            or request.cursor is not None
+            or request.period_end - request.period_start > step * (request.limit or max_rows)
+            or (request.limit is not None and request.limit > max_rows)
+        ):
+            raise ConfigurationError(source_id=SOURCE_ID, operation=operation)
+        started = self._clock()
+        if self._history_retry_at is not None and started < self._history_retry_at:
+            raise RateLimitError(
+                source_id=SOURCE_ID,
+                operation=operation,
+                retry_after=self._history_retry_at - started,
+            )
+        self._history_retry_at = started + timedelta(
+            seconds=self.config.history_request_interval_seconds
+        )
+        params = {
+            "region": self.config.region,
+            "house": str(self.config.house_id),
+            "period": period,
+        }
+        if item.source_bonus_key:
+            params["bkey"] = item.source_bonus_key
+        payload, response = self._client.get(f"history/{item_id}", params, operation)
+        try:
+            fields, rows, received, rejected, invalid = decode_history(
+                payload, request, response.received_at, period
+            )
+        except ValueError:
+            raise SchemaMismatchError(source_id=SOURCE_ID, operation=operation) from None
+        policy = self.usage_policy.model_copy(
+            update={
+                "usage_policy_id": "umbral-item-history:1",
+                "dataset_scope": "item-offer-history",
+            }
+        )
+        market = request.market
+        provenance = DataProvenance(
+            provenance_id=f"{response.response_id}:origin",
+            source_id=SOURCE_ID,
+            source_type=_SOURCE_TYPE,
+            source_market_namespace=market.source_market_namespace,
+            source_market_id=market.source_market_id,
+            source_region=market.source_region,
+            source_market_mapping_id=market.source_market_mapping_id,
+            response_id=response.response_id,
+            run_id=request.run_id,
+            endpoint=response.endpoint,
+            requested_at=response.requested_at,
+            received_at=response.received_at,
+            usage_policy_id=policy.usage_policy_id,
+            normalizer_version="umbral-item-history-1",
+            domain_schema_version="1.0-draft",
+            api_version=response.api_version,
+            upstream_source_ids=("blizzard",),
+        )
+        return HistoryResult(
+            market=market,
+            source_type=_SOURCE_TYPE,
+            request=request,
+            response=response.model_copy(
+                update={
+                    "source_fields": fields,
+                    "records_received": received,
+                    "records_rejected": rejected,
+                }
+            ),
+            usage_policy=policy,
+            provenance=provenance,
+            observations=rows,
+            completeness=(
+                Completeness.COMPLETE
+                if response.http_status == 200
+                and not rejected
+                and len(rows) == (request.period_end - request.period_start) // step
+                else Completeness.PARTIAL
             ),
         )
 

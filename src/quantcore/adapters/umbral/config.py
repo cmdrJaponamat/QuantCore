@@ -31,6 +31,7 @@ class UmbralSettings(BaseSettings):
     ruleset: Literal["normal", "pvp", "rp", "rppvp"] = "normal"
     connect_timeout: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 8.0
     read_timeout: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 20.0
+    history_request_interval_seconds: Annotated[int, Field(ge=1)] = 3600
     user_agent: Label = "QuantCore/0.1 (Umbral Market integration)"
 
     @field_validator("base_url")

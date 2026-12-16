@@ -19,7 +19,7 @@ from quantcore.adapters.base import (
 from quantcore.adapters.synthetic import SyntheticAdapter
 from quantcore.adapters.umbral import UmbralMarketAdapter, UmbralSettings
 from quantcore.core.enums import Resolution, SnapshotStatus
-from quantcore.core.errors import UnsupportedOperationError
+from quantcore.core.errors import ConfigurationError, UnsupportedOperationError
 from quantcore.core.models import SourceInstrumentMapping, SourceMarketMapping
 
 
@@ -101,8 +101,6 @@ def test_unsupported_history_contract(
     market_adapter: tuple[MarketDataAdapter, SourceMarketMapping],
 ) -> None:
     adapter, market = market_adapter
-    if adapter.get_capabilities().supports_history:
-        pytest.skip("This contract check exercises adapters without history")
     instrument = SourceInstrumentMapping(
         source_instrument_mapping_id="test-item",
         source_id=market.source_id,
@@ -119,7 +117,12 @@ def test_unsupported_history_contract(
         period_end=market.valid_from + timedelta(days=1),
         resolution=Resolution.DAILY,
     )
-    with pytest.raises(UnsupportedOperationError) as error:
+    expected = (
+        ConfigurationError
+        if adapter.get_capabilities().supports_history
+        else UnsupportedOperationError
+    )
+    with pytest.raises(expected) as error:
         adapter.fetch_history(request)
     assert not error.value.retryable
     assert error.value.source_id == adapter.source.source_id
