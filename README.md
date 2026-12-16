@@ -1,6 +1,6 @@
 # QuantCore
 
-Модульная платформа алгоритмической торговли. Первый рынок — европейский аукцион World of Warcraft: Forever. Сейчас доступны инициализация приложения, модели предложения и синтетический адаптер.
+Модульная платформа алгоритмической торговли. Первый рынок — европейский аукцион World of Warcraft: Forever. Сейчас доступны инициализация приложения, модели предложения, синтетический адаптер и адаптер текущих снимков Umbral Market.
 
 ## Установка и запуск
 
@@ -54,6 +54,25 @@ print(result.source_type, result.status, len(result.observations))
 ```
 
 Вывод — `SYNTHETIC NEW 3`. Варианты результата, контракт и классификация ошибок описаны в [TASK-004](docs/tasks/TASK-004.md).
+
+## Umbral Market
+
+Текущий источник WoW Forever — Umbral Market. Настройки читаются из `.env` и переменных процесса. По умолчанию выбран EU PvE Alliance, дом 111, set B.
+
+| Настройка после `QUANTCORE_UMBRAL_` | Значение по умолчанию |
+| --- | --- |
+| `BASE_URL` | `https://umbralmarket.com/api/forever/v1/` |
+| `REGION`, `SOURCE_SET`, `FACTION`, `HOUSE_ID`, `RULESET` | `eu`, `B`, `alliance`, `111`, `normal` |
+| `CONNECT_TIMEOUT`, `READ_TIMEOUT` | 8 и 20 секунд |
+| `USER_AGENT` | `QuantCore/0.1 (Umbral Market integration)` |
+
+Один тестовый запрос с нормализацией в памяти запускается вручную:
+
+```bash
+uv run python scripts/inspect_umbral.py
+```
+
+Команда требует сеть. Запускайте её с учётом часовой частоты обновления дома и рекомендаций источника. Скрипт выводит статистику и атрибутированные цены. История, долгосрочный архив и использование в ML не входят в этот сценарий. [Карточка TASK-005 и результаты](docs/tasks/TASK-005.md) · [Data by Umbral Market](https://umbralmarket.com/forever)
 
 ## Документация проекта
 

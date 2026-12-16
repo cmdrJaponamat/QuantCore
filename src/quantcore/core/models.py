@@ -292,6 +292,9 @@ class SourceResponse(DomainModel):
     etag: Label | None = None
     source_fields: tuple[Id, ...] = ()
     source_snapshot_at: Instant | None = None
+    request_duration: Annotated[timedelta, Field(ge=timedelta(0))] | None = None
+    records_received: Count | None = None
+    records_rejected: Count | None = None
     raw_checksum: Label | None = None
     raw_reference: Label | None = Field(default=None, repr=False)
     raw_body: StrictBytes | None = Field(default=None, repr=False)
@@ -300,6 +303,10 @@ class SourceResponse(DomainModel):
     def check_response(self) -> Self:
         if self.received_at < self.requested_at:
             raise ValueError("получение ответа предшествует запросу")
+        if self.records_rejected is not None and (
+            self.records_received is None or self.records_rejected > self.records_received
+        ):
+            raise ValueError("число отклонённых записей требует общего числа полученных записей")
         if self.raw_body is not None and self.raw_reference is not None:
             raise ValueError("передаётся тело ответа либо ссылка на него")
         if self.http_status == 304 and (self.raw_body is not None or self.raw_reference):
@@ -339,6 +346,7 @@ class Price(DomainModel):
 class SnapshotIdentity(DomainModel):
     snapshot_id: Id
     revision: Revision
+    content_fingerprint: Id | None = None
 
 
 class MarketSnapshot(SnapshotIdentity):

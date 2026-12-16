@@ -4,8 +4,10 @@ Add another market_adapter fixture parameter to apply these checks to an adapter
 backed by an offline fixture or stub transport.
 """
 
-from datetime import timedelta
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 
 from quantcore.adapters.base import (
@@ -15,6 +17,7 @@ from quantcore.adapters.base import (
     SnapshotRequest,
 )
 from quantcore.adapters.synthetic import SyntheticAdapter
+from quantcore.adapters.umbral import UmbralMarketAdapter, UmbralSettings
 from quantcore.core.enums import Resolution, SnapshotStatus
 from quantcore.core.errors import UnsupportedOperationError
 from quantcore.core.models import SourceInstrumentMapping, SourceMarketMapping
@@ -25,9 +28,36 @@ def _synthetic_case() -> tuple[MarketDataAdapter, SourceMarketMapping]:
     return adapter, adapter.market_mapping
 
 
-@pytest.fixture(params=[_synthetic_case], ids=["synthetic"])
-def market_adapter(request: pytest.FixtureRequest) -> tuple[MarketDataAdapter, SourceMarketMapping]:
-    return request.param()
+def _umbral_case() -> tuple[MarketDataAdapter, SourceMarketMapping]:
+    observed = datetime(2026, 12, 16, 13, tzinfo=UTC)
+    payload = {
+        "region": "eu",
+        "house": 111,
+        "set": "B",
+        "faction": "alliance",
+        "ts": int(observed.timestamp()),
+        "fields": ["id", "minp", "qty", "n"],
+        "rows": [[42, 100, 4, 1]],
+    }
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
+    adapter = UmbralMarketAdapter(
+        UmbralSettings(_env_file=None),
+        transport=transport,
+        clock=lambda: observed + timedelta(minutes=5),
+    )
+    return adapter, adapter.market_mapping
+
+
+@pytest.fixture(params=[_synthetic_case, _umbral_case], ids=["synthetic", "umbral-mock"])
+def market_adapter(
+    request: pytest.FixtureRequest,
+) -> Iterator[tuple[MarketDataAdapter, SourceMarketMapping]]:
+    adapter, market = request.param()
+    try:
+        yield adapter, market
+    finally:
+        if isinstance(adapter, UmbralMarketAdapter):
+            adapter.close()
 
 
 def test_catalog_contract(
