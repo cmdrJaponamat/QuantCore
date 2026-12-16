@@ -269,6 +269,7 @@ class DataUsagePolicy(DomainModel):
     ml_training_allowed: DataPermission = DataPermission.UNKNOWN
     commercial_use_allowed: DataPermission = DataPermission.UNKNOWN
     redistribution_allowed: DataPermission = DataPermission.UNKNOWN
+    export_allowed: DataPermission = DataPermission.UNKNOWN
     attribution_required: StrictBool | None = None
 
     @model_validator(mode="after")

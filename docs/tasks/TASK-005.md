@@ -1,6 +1,6 @@
 # TASK-005 — WoW Forever Market Adapter
 
-Статус — `REVIEW`. Источник — Umbral Market. Начальная конфигурация — EU, PvE, Alliance, аукцион 111, set B. Выбор опирается на каталог, ответы TASK-001 и действующую справку. Конфигурация адаптера допускает другую опубликованную комбинацию. [Исследование](../research/API_VERIFICATION_REPORT.md) · [API Umbral](https://umbralmarket.com/forever/developers.txt)
+Статус — `DONE`. Владелец принял реализацию из коммита `d163566`. Источник — Umbral Market. Начальная конфигурация — EU, PvE, Alliance, аукцион 111, set B. Выбор опирается на каталог, ответы TASK-001 и действующую справку. Конфигурация адаптера допускает другую опубликованную комбинацию. [Исследование](../research/API_VERIFICATION_REPORT.md) · [API Umbral](https://umbralmarket.com/forever/developers.txt)
 
 ## Операции
 

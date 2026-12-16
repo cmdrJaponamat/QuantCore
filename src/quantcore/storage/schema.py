@@ -1,0 +1,132 @@
+"""Physical Silver schema version 1 and exact Decimal encoding."""
+
+from decimal import Decimal
+
+from quantcore.storage.base import StoragePrecisionError
+
+SCHEMA_VERSION = 1
+PRECISION = 38
+SCALE = 18
+DECIMAL_TYPE = f"DECIMAL({PRECISION}, {SCALE})"
+
+DDL = f"""
+CREATE TABLE data_usage_policies (
+    source_id VARCHAR NOT NULL,
+    policy_id VARCHAR NOT NULL,
+    policy_json JSON NOT NULL,
+    PRIMARY KEY (source_id, policy_id)
+);
+CREATE TABLE source_responses (
+    source_id VARCHAR NOT NULL,
+    response_id VARCHAR NOT NULL,
+    policy_id VARCHAR NOT NULL,
+    market_key VARCHAR NOT NULL,
+    snapshot_id VARCHAR,
+    revision BIGINT,
+    status VARCHAR NOT NULL,
+    received_at TIMESTAMPTZ NOT NULL,
+    ingested_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ,
+    response_json JSON NOT NULL,
+    provenance_json JSON NOT NULL,
+    delivery_fingerprint VARCHAR NOT NULL,
+    PRIMARY KEY (source_id, response_id),
+    FOREIGN KEY (source_id, policy_id) REFERENCES data_usage_policies (source_id, policy_id)
+);
+CREATE TABLE market_snapshots (
+    source_id VARCHAR NOT NULL,
+    market_key VARCHAR NOT NULL,
+    snapshot_id VARCHAR NOT NULL,
+    revision BIGINT NOT NULL CHECK (revision > 0),
+    source_market_mapping_id VARCHAR NOT NULL,
+    market_segment_id VARCHAR,
+    first_response_id VARCHAR NOT NULL,
+    observed_at TIMESTAMPTZ,
+    published_at TIMESTAMPTZ,
+    available_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ,
+    completeness VARCHAR NOT NULL,
+    normalizer_version VARCHAR NOT NULL,
+    domain_schema_version VARCHAR NOT NULL,
+    content_fingerprint VARCHAR NOT NULL,
+    provider_fingerprint VARCHAR,
+    snapshot_json JSON NOT NULL,
+    market_json JSON NOT NULL,
+    catalog_json JSON,
+    quality_issues_json JSON NOT NULL,
+    PRIMARY KEY (source_id, market_key, snapshot_id, revision),
+    FOREIGN KEY (source_id, first_response_id) REFERENCES source_responses (source_id, response_id)
+);
+CREATE TABLE market_offer_observations (
+    source_id VARCHAR NOT NULL,
+    market_key VARCHAR NOT NULL,
+    snapshot_id VARCHAR NOT NULL,
+    revision BIGINT NOT NULL,
+    source_instrument_mapping_id VARCHAR NOT NULL,
+    instrument_id VARCHAR,
+    instrument_variant_id VARCHAR,
+    variant_scope VARCHAR NOT NULL,
+    currency VARCHAR NOT NULL,
+    minimum_offer_price {DECIMAL_TYPE},
+    median_offer_price {DECIMAL_TYPE},
+    average_offer_price {DECIMAL_TYPE},
+    provider_market_price {DECIMAL_TYPE},
+    provider_market_price_definition VARCHAR,
+    listed_quantity {DECIMAL_TYPE},
+    active_listings_count BIGINT CHECK (active_listings_count >= 0),
+    observation_state VARCHAR NOT NULL,
+    data_quality_status VARCHAR NOT NULL,
+    PRIMARY KEY (source_id, market_key, snapshot_id, revision, source_instrument_mapping_id),
+    FOREIGN KEY (source_id, market_key, snapshot_id, revision)
+        REFERENCES market_snapshots (source_id, market_key, snapshot_id, revision)
+);
+"""
+
+OBSERVATION_COLUMNS = (
+    "source_instrument_mapping_id",
+    "instrument_id",
+    "instrument_variant_id",
+    "variant_scope",
+    "currency",
+    "minimum_offer_price",
+    "median_offer_price",
+    "average_offer_price",
+    "provider_market_price",
+    "provider_market_price_definition",
+    "listed_quantity",
+    "active_listings_count",
+    "observation_state",
+    "data_quality_status",
+)
+DECIMAL_COLUMNS = frozenset(
+    {
+        "minimum_offer_price",
+        "median_offer_price",
+        "average_offer_price",
+        "provider_market_price",
+        "listed_quantity",
+    }
+)
+
+
+def encode_decimal(value: Decimal | None) -> str | None:
+    """Validate before SQL casts, which would otherwise round fractional values."""
+    if value is None:
+        return None
+    if not value.is_finite() or value < 0:
+        raise StoragePrecisionError("Денежное значение или количество некорректно.")
+    if not value:
+        return "0"
+    _, digits, exponent = value.as_tuple()
+    exponent = int(exponent)
+    fractional_digits = max(-exponent, 0)
+    for digit in reversed(digits):
+        if digit or not fractional_digits:
+            break
+        fractional_digits -= 1
+    if value.adjusted() + 1 > PRECISION - SCALE or fractional_digits > SCALE:
+        raise StoragePrecisionError(f"Значение не помещается без округления в {DECIMAL_TYPE}.")
+    encoded = format(value, "f")
+    if "." in encoded:
+        encoded = encoded.rstrip("0").rstrip(".")
+    return encoded

@@ -1,6 +1,6 @@
 # QuantCore
 
-Модульная платформа алгоритмической торговли. Первый рынок — европейский аукцион World of Warcraft: Forever. Сейчас доступны инициализация приложения, модели предложения, синтетический адаптер и адаптер текущих снимков Umbral Market.
+Модульная платформа алгоритмической торговли. Первый рынок — европейский аукцион World of Warcraft: Forever. Сейчас доступны инициализация приложения, модели предложения, синтетический адаптер, адаптер текущих снимков Umbral Market и локальное хранилище.
 
 ## Установка и запуск
 
@@ -73,6 +73,29 @@ uv run python scripts/inspect_umbral.py
 ```
 
 Команда требует сеть. Запускайте её с учётом часовой частоты обновления дома и рекомендаций источника. Скрипт выводит статистику и атрибутированные цены. История, долгосрочный архив и использование в ML не входят в этот сценарий. [Карточка TASK-005 и результаты](docs/tasks/TASK-005.md) · [Data by Umbral Market](https://umbralmarket.com/forever)
+
+## Локальное хранилище
+
+Этот пример использует временную базу и синтетический источник.
+
+```python
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from quantcore.adapters.base import SnapshotRequest
+from quantcore.adapters.synthetic import SyntheticAdapter
+from quantcore.storage.duckdb import DuckDBStorage
+
+adapter = SyntheticAdapter(observed_at=datetime.now(UTC) - timedelta(seconds=5))
+result = adapter.fetch_snapshot(SnapshotRequest(market=adapter.market_mapping))
+with TemporaryDirectory() as directory:
+    with DuckDBStorage(Path(directory) / "market.duckdb") as storage:
+        saved = storage.save_snapshot(result)
+        print(saved.status, len(storage.read_observations()))
+```
+
+Вывод — `SAVED 3`. Нагрузочная проверка запускается отдельно командой `uv run --offline --locked python scripts/benchmark_storage.py`. Доступ к сети и реальные рыночные данные ей не нужны. [Схема, политика и результаты](docs/tasks/TASK-006.md)
 
 ## Документация проекта
 

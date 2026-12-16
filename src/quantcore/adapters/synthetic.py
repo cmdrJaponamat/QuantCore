@@ -141,6 +141,7 @@ class SyntheticAdapter(MarketDataAdapter):
             derived_data_allowed=DataPermission.ALLOWED,
             statistical_analysis_allowed=DataPermission.ALLOWED,
             ml_training_allowed=DataPermission.ALLOWED,
+            export_allowed=DataPermission.ALLOWED,
             attribution_required=False,
         )
 

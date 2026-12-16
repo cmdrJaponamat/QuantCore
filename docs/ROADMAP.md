@@ -18,8 +18,8 @@
 | TASK-002 | [Universal Market Data Models](DATA_SCHEMA.md) | Технические результаты TASK-001 | DONE |
 | TASK-003 | [Project Initialization](tasks/TASK-003.md) | TASK-002 | DONE |
 | TASK-004 | [Market Data Adapter Interface](tasks/TASK-004.md) | TASK-003 | DONE |
-| TASK-005 | [WoW Forever Market Adapter](tasks/TASK-005.md) | TASK-004 | REVIEW |
-| TASK-006 | Data Storage Layer | TASK-004 | NOT_STARTED |
+| TASK-005 | [WoW Forever Market Adapter](tasks/TASK-005.md) | TASK-004 | DONE |
+| TASK-006 | [Data Storage Layer](tasks/TASK-006.md) | TASK-004 | REVIEW |
 | TASK-007 | Data Collector | TASK-005, TASK-006 | NOT_STARTED |
 | TASK-012 | Multi-Market Architecture Validation | TASK-007 и готовность компонентов для проверяемых сценариев | NOT_STARTED |
 | TASK-008 | Historical Data Backfill | TASK-007 | NOT_STARTED |

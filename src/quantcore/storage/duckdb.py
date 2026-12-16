@@ -1,0 +1,789 @@
+"""Transactional Silver storage with DuckDB as the source of truth."""
+
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from hashlib import sha256
+from json import dumps
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from threading import RLock
+from typing import Self
+
+import duckdb
+from pydantic import TypeAdapter
+
+from quantcore.adapters.base import InstrumentCatalog, SnapshotResult
+from quantcore.core.models import (
+    DataProvenance,
+    DataQualityIssue,
+    DataUsagePolicy,
+    Instant,
+    MarketOfferSnapshot,
+    MarketSnapshot,
+    SourceMarketMapping,
+    SourceResponse,
+)
+from quantcore.storage.base import (
+    SaveResult,
+    SaveStatus,
+    StorageConflictError,
+    StorageError,
+    StorageFilter,
+    StoragePolicyError,
+    StorageStats,
+    StoredSnapshot,
+)
+from quantcore.storage.policy import ConditionEvidence, StoragePermission, authorize, earliest
+from quantcore.storage.schema import (
+    DDL,
+    DECIMAL_COLUMNS,
+    DECIMAL_TYPE,
+    OBSERVATION_COLUMNS,
+    SCHEMA_VERSION,
+    encode_decimal,
+)
+
+_INSTANT = TypeAdapter(Instant)
+_ISSUES = TypeAdapter(tuple[DataQualityIssue, ...])
+_KEY = "source_id, market_key, snapshot_id, revision"
+_OBSERVATION_SELECTION = ", ".join(f"o.{column}" for column in OBSERVATION_COLUMNS)
+_STORED_SELECTION = """
+    s.snapshot_json, s.market_json, r.response_json, r.provenance_json,
+    p.policy_json, r.status, CAST(r.ingested_at AS VARCHAR),
+    CAST(s.available_at AS VARCHAR), CAST(s.expires_at AS VARCHAR),
+    s.catalog_json, s.quality_issues_json
+"""
+_DELIVERY_JOIN = """
+    JOIN source_responses r
+      ON r.source_id = s.source_id AND r.response_id = s.first_response_id
+    JOIN data_usage_policies p ON p.source_id = r.source_id AND p.policy_id = r.policy_id
+"""
+
+
+def _digest(value: object) -> str:
+    return sha256(dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def _market_key(market: SourceMarketMapping) -> str:
+    return dumps((market.source_market_namespace, market.source_region, market.source_market_id))
+
+
+def _offer_values(offer: MarketOfferSnapshot) -> tuple:
+    values = offer.model_dump(include=set(OBSERVATION_COLUMNS))
+    return tuple(
+        encode_decimal(values[key]) if key in DECIMAL_COLUMNS else values[key]
+        for key in OBSERVATION_COLUMNS
+    )
+
+
+class DuckDBStorage:
+    def __init__(
+        self, path: Path, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    ) -> None:
+        self._path = path
+        self._clock = clock
+        self._lock = RLock()
+        self._connection: duckdb.DuckDBPyConnection | None = None
+
+    def __enter__(self) -> Self:
+        self.initialize()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    @property
+    def _db(self) -> duckdb.DuckDBPyConnection:
+        if self._connection is None:
+            raise StorageError("Хранилище закрыто или не инициализировано.")
+        return self._connection
+
+    def _now(self) -> datetime:
+        return _INSTANT.validate_python(self._clock())
+
+    def initialize(self) -> None:
+        with self._lock:
+            if self._connection is not None:
+                return
+            try:
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                self._connection = duckdb.connect(str(self._path))
+                self._db.execute("SET TimeZone = 'UTC'")
+                with self._transaction():
+                    self._db.execute("""
+                        CREATE TABLE IF NOT EXISTS schema_metadata (
+                            singleton BOOLEAN PRIMARY KEY CHECK (singleton),
+                            version INTEGER NOT NULL
+                        )
+                    """)
+                    row = self._db.execute("SELECT version FROM schema_metadata").fetchone()
+                    if row is None:
+                        self._db.execute(DDL)
+                        self._db.execute(
+                            "INSERT INTO schema_metadata VALUES (TRUE, ?)", [SCHEMA_VERSION]
+                        )
+                    elif row[0] != SCHEMA_VERSION:
+                        raise StorageError("Версия физической схемы DuckDB не поддерживается.")
+            except (duckdb.Error, OSError, StorageError) as error:
+                self.close()
+                if isinstance(error, StorageError):
+                    raise
+                raise StorageError("Не удалось инициализировать DuckDB.") from error
+
+    def close(self) -> None:
+        with self._lock:
+            if self._connection is not None:
+                self._connection.close()
+                self._connection = None
+
+    @contextmanager
+    def _transaction(self) -> Iterator[None]:
+        self._db.execute("BEGIN")
+        try:
+            yield
+            self._db.execute("COMMIT")
+        except BaseException:
+            self._db.execute("ROLLBACK")
+            raise
+
+    def save_snapshot(
+        self, result: SnapshotResult, *, evidence: tuple[ConditionEvidence, ...] = ()
+    ) -> SaveResult:
+        with self._lock:
+            now = self._now()
+            expiry = authorize(
+                result.usage_policy,
+                (StoragePermission.NORMALIZED, StoragePermission.ARCHIVE),
+                received_at=result.response.received_at,
+                now=now,
+                evidence=evidence,
+            )
+            rows = sorted(
+                (_offer_values(offer) for offer in result.observations), key=lambda row: row[0]
+            )
+            if len({row[0] for row in rows}) != len(rows):
+                raise StorageConflictError("Дублируется ключ инструмента внутри снимка.")
+            try:
+                with self._transaction():
+                    return self._save(result, rows, now, expiry)
+            except duckdb.Error as error:
+                raise StorageError("Запись снимка в DuckDB отменена.") from error
+
+    def _save(
+        self,
+        result: SnapshotResult,
+        rows: list[tuple],
+        now: datetime,
+        expiry: datetime | None,
+    ) -> SaveResult:
+        response = result.response
+        provenance = result.provenance
+        policy = result.usage_policy
+        source = result.market.source_id
+        market_key = _market_key(result.market)
+        snapshot = result.snapshot
+        rejected = response.records_rejected or 0
+        # Silver receives only approved normalizations and allowlisted response metadata.
+        response_json = response.model_dump_json(
+            exclude={"raw_body", "raw_reference", "raw_checksum"}
+        )
+        provenance_json = provenance.model_dump_json(exclude={"raw_checksum"})
+        catalog_content = None
+        if result.catalog is not None:
+            catalog_content = [
+                *sorted(item.model_dump_json() for item in result.catalog.instruments),
+                *sorted(item.model_dump_json() for item in result.catalog.variants),
+                *sorted(
+                    item.model_dump_json(exclude={"verified_at"})
+                    for item in result.catalog.mappings
+                ),
+            ]
+        payload = _digest(
+            (
+                result.status.value,
+                rows,
+                catalog_content,
+                result.market.source_market_mapping_id,
+                result.market.market_segment_id,
+            )
+        )
+        snapshot_id = snapshot.snapshot_id if snapshot else None
+        delivery_fingerprint = _digest(
+            (
+                payload,
+                snapshot_id,
+                response_json,
+                provenance_json,
+                policy.model_dump(mode="json"),
+                result.market.model_dump(mode="json"),
+                result.catalog.model_dump(mode="json") if result.catalog else None,
+                result.quality_issues and _ISSUES.dump_python(result.quality_issues, mode="json"),
+                snapshot.model_dump(mode="json")
+                if snapshot
+                else (
+                    result.previous_snapshot.model_dump(mode="json")
+                    if result.previous_snapshot
+                    else None
+                ),
+            )
+        )
+        previous = self._db.execute(
+            """
+            SELECT delivery_fingerprint, snapshot_id, revision, CAST(expires_at AS VARCHAR)
+            FROM source_responses WHERE source_id = ? AND response_id = ?
+        """,
+            [source, response.response_id],
+        ).fetchone()
+        if previous is not None:
+            if previous[0] != delivery_fingerprint:
+                raise StorageConflictError("Идентификатор доставки уже занят другим ответом.")
+            if previous[3] is not None and _INSTANT.validate_python(previous[3]) <= now:
+                raise StoragePolicyError("Истёк разрешённый срок хранения доставки.")
+            if snapshot is not None:
+                self._tighten_expiry(source, market_key, previous[1], previous[2], expiry)
+            return SaveResult(
+                status=SaveStatus.NO_UPDATE if snapshot is None else SaveStatus.DUPLICATE,
+                snapshot_id=previous[1],
+                revision=previous[2],
+                duplicates=len(rows),
+                rejected=rejected,
+            )
+
+        policy_json = policy.model_dump_json()
+        self._db.execute(
+            "INSERT INTO data_usage_policies VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+            [source, policy.usage_policy_id, policy_json],
+        )
+        stored_policy = self._db.execute(
+            """
+            SELECT policy_json FROM data_usage_policies WHERE source_id = ? AND policy_id = ?
+        """,
+            [source, policy.usage_policy_id],
+        ).fetchone()
+        if stored_policy is None or DataUsagePolicy.model_validate_json(stored_policy[0]) != policy:
+            raise StorageConflictError("Идентификатор политики уже занят другим набором условий.")
+
+        if snapshot is None:
+            known = result.previous_snapshot
+            link = None
+            if known is not None:
+                link = self._db.execute(
+                    """
+                    SELECT snapshot_id, revision FROM market_snapshots
+                    WHERE source_id = ? AND market_key = ? AND snapshot_id = ? AND revision = ?
+                """,
+                    [source, market_key, known.snapshot_id, known.revision],
+                ).fetchone()
+            known_id, known_revision = link if link is not None else (None, None)
+            self._insert_delivery(
+                result,
+                market_key,
+                known_id,
+                known_revision,
+                now,
+                expiry,
+                response_json,
+                provenance_json,
+                delivery_fingerprint,
+            )
+            return SaveResult(
+                status=SaveStatus.NO_UPDATE,
+                snapshot_id=known_id,
+                revision=known_revision,
+                rejected=rejected,
+            )
+
+        history = self._db.execute(
+            """
+            SELECT revision, content_fingerprint, CAST(published_at AS VARCHAR),
+                   CAST(expires_at AS VARCHAR), CAST(observed_at AS VARCHAR)
+            FROM market_snapshots
+            WHERE source_id = ? AND market_key = ? AND snapshot_id = ?
+            ORDER BY revision DESC
+        """,
+            [source, market_key, snapshot_id],
+        ).fetchall()
+        content = _digest(
+            (
+                payload,
+                snapshot.completeness.value,
+                provenance.normalizer_version,
+                provenance.domain_schema_version,
+                snapshot.stream_key,
+                snapshot.coverage_scope.value,
+            )
+        )
+        published_at = snapshot.published_at
+        current_publications = [_INSTANT.validate_python(row[2]) for row in history if row[2]]
+        confirmed_republication = (
+            published_at is not None
+            and bool(current_publications)
+            and published_at > max(current_publications)
+        )
+        for old_revision, old_content, old_publication, expires, observed in history:
+            previous_observed = _INSTANT.validate_python(observed) if observed is not None else None
+            if previous_observed != snapshot.observed_at:
+                raise StorageConflictError("Один ключ снимка связан с разным временем наблюдения.")
+            publication_differs = (
+                published_at is not None
+                and old_publication is not None
+                and _INSTANT.validate_python(old_publication) != published_at
+            )
+            if old_content != content or confirmed_republication or publication_differs:
+                continue
+            expiry = earliest(expiry, _INSTANT.validate_python(expires) if expires else None)
+            if expiry is not None and expiry <= now:
+                raise StoragePolicyError("Повторная доставка не продлевает срок хранения снимка.")
+            self._insert_delivery(
+                result,
+                market_key,
+                snapshot_id,
+                old_revision,
+                now,
+                expiry,
+                response_json,
+                provenance_json,
+                delivery_fingerprint,
+            )
+            self._tighten_expiry(source, market_key, snapshot_id, old_revision, expiry)
+            return SaveResult(
+                status=SaveStatus.DUPLICATE,
+                snapshot_id=snapshot_id,
+                revision=old_revision,
+                duplicates=len(rows),
+                rejected=rejected,
+            )
+
+        prior_expiries = [_INSTANT.validate_python(row[3]) for row in history if row[3]]
+        if prior_expiries:
+            expiry = earliest(expiry, min(prior_expiries))
+        if expiry is not None and expiry <= now:
+            raise StoragePolicyError("Ревизия не продлевает срок хранения снимка.")
+        revision = history[0][0] + 1 if history else 1
+        self._insert_delivery(
+            result,
+            market_key,
+            snapshot_id,
+            revision,
+            now,
+            expiry,
+            response_json,
+            provenance_json,
+            delivery_fingerprint,
+        )
+        stored_snapshot = snapshot.model_copy(update={"revision": revision})
+        self._db.execute(
+            """
+            INSERT INTO market_snapshots VALUES (
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            )
+        """,
+            [
+                source,
+                market_key,
+                snapshot_id,
+                revision,
+                snapshot.source_market_mapping_id,
+                snapshot.market_segment_id,
+                response.response_id,
+                snapshot.observed_at,
+                published_at,
+                max(now, published_at or now, snapshot.observed_at or now),
+                expiry,
+                snapshot.completeness.value,
+                provenance.normalizer_version,
+                provenance.domain_schema_version,
+                content,
+                snapshot.content_fingerprint,
+                stored_snapshot.model_dump_json(),
+                result.market.model_dump_json(),
+                result.catalog.model_dump_json() if result.catalog else None,
+                _ISSUES.dump_json(result.quality_issues).decode(),
+            ],
+        )
+        self._insert_observations(source, market_key, snapshot.snapshot_id, revision, rows)
+        ready_at = max(now, self._now(), published_at or now, snapshot.observed_at or now)
+        if expiry is not None and ready_at >= expiry:
+            raise StoragePolicyError("Разрешённый срок истёк во время записи.")
+        self._db.execute(
+            """
+            UPDATE market_snapshots SET available_at = ?
+            WHERE source_id = ? AND market_key = ? AND snapshot_id = ? AND revision = ?
+        """,
+            [ready_at, source, market_key, snapshot.snapshot_id, revision],
+        )
+        return SaveResult(
+            status=SaveStatus.SAVED,
+            snapshot_id=snapshot_id,
+            revision=revision,
+            observations_written=len(rows),
+            rejected=rejected,
+            new_revisions=int(bool(history)),
+        )
+
+    def _insert_delivery(
+        self,
+        result: SnapshotResult,
+        market_key: str,
+        snapshot_id: str | None,
+        revision: int | None,
+        now: datetime,
+        expiry: datetime | None,
+        response_json: str,
+        provenance_json: str,
+        delivery_fingerprint: str,
+    ) -> None:
+        self._db.execute(
+            """
+            INSERT INTO source_responses VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+            [
+                result.market.source_id,
+                result.response.response_id,
+                result.usage_policy.usage_policy_id,
+                market_key,
+                snapshot_id,
+                revision,
+                result.status.value,
+                result.response.received_at,
+                now,
+                expiry,
+                response_json,
+                provenance_json,
+                delivery_fingerprint,
+            ],
+        )
+
+    def _tighten_expiry(
+        self,
+        source: str,
+        market_key: str,
+        snapshot_id: str | None,
+        revision: int | None,
+        expiry: datetime | None,
+    ) -> None:
+        if expiry is None or snapshot_id is None:
+            return
+        self._db.execute(
+            """
+            UPDATE market_snapshots SET expires_at = ?
+            WHERE source_id = ? AND market_key = ? AND snapshot_id = ? AND revision = ?
+              AND (expires_at IS NULL OR expires_at > ?)
+        """,
+            [expiry, source, market_key, snapshot_id, revision, expiry],
+        )
+
+    def _insert_observations(
+        self, source: str, market_key: str, snapshot_id: str, revision: int, rows: list[tuple]
+    ) -> None:
+        if not rows:
+            return
+        casts = ", ".join(
+            f"CAST(batch.{name} AS {DECIMAL_TYPE})" if name in DECIMAL_COLUMNS else f"batch.{name}"
+            for name in OBSERVATION_COLUMNS
+        )
+        arrays = ", ".join(
+            f"UNNEST(?::{'BIGINT' if name == 'active_listings_count' else 'VARCHAR'}[]) AS {name}"
+            for name in OBSERVATION_COLUMNS
+        )
+        # Column lists make this one vectorized INSERT, without a temporary data file.
+        self._db.execute(
+            f"INSERT INTO market_offer_observations "
+            f"SELECT ?, ?, ?, ?, {casts} FROM (SELECT {arrays}) batch",
+            [source, market_key, snapshot_id, revision, *map(list, zip(*rows, strict=True))],
+        )
+
+    def _visible(
+        self,
+        selection: StorageFilter,
+        *,
+        snapshot_id: str | None = None,
+        revision: int | None = None,
+    ) -> tuple[str, list]:
+        now = self._now()
+        cutoff = min(selection.as_of, now) if selection.as_of is not None else now
+        conditions = ["available_at <= ?", "(expires_at IS NULL OR expires_at > ?)"]
+        params = [cutoff, now]
+        for field, value in (
+            ("source_id", selection.source_id),
+            ("market_segment_id", selection.market_segment_id),
+            ("source_market_mapping_id", selection.source_market_mapping_id),
+            ("snapshot_id", snapshot_id),
+            ("revision", revision),
+        ):
+            if value is not None:
+                conditions.append(f"{field} = ?")
+                params.append(value)
+        for operator, value in ((">=", selection.start), ("<", selection.end)):
+            if value is not None:
+                conditions.append(f"observed_at {operator} ?")
+                params.append(value)
+        return (
+            f"""
+            WITH visible AS (
+                SELECT * FROM market_snapshots
+                WHERE {" AND ".join(conditions)}
+                QUALIFY row_number() OVER (
+                    PARTITION BY source_id, market_key, snapshot_id
+                    ORDER BY CASE completeness WHEN 'COMPLETE' THEN 0
+                                                WHEN 'PARTIAL' THEN 1 ELSE 2 END,
+                             coalesce(published_at, available_at) DESC, revision DESC
+                ) = 1
+            )
+        """,
+            params,
+        )
+
+    def _select_snapshots(
+        self,
+        selection: StorageFilter,
+        *,
+        snapshot_id: str | None = None,
+        revision: int | None = None,
+    ) -> tuple[StoredSnapshot, ...]:
+        visible, params = self._visible(selection, snapshot_id=snapshot_id, revision=revision)
+        instrument = ""
+        if selection.instrument_id is not None:
+            instrument = f"""
+                WHERE EXISTS (
+                    SELECT 1 FROM market_offer_observations o JOIN visible v USING ({_KEY})
+                    WHERE v.source_id = s.source_id AND v.market_key = s.market_key
+                      AND v.snapshot_id = s.snapshot_id AND v.revision = s.revision
+                      AND o.instrument_id = ?
+                )
+            """
+            params.append(selection.instrument_id)
+        rows = self._db.execute(
+            f"{visible} SELECT {_STORED_SELECTION} FROM visible s {_DELIVERY_JOIN} {instrument} "
+            "ORDER BY s.observed_at, s.source_id, s.market_key, s.snapshot_id",
+            params,
+        ).fetchall()
+        return tuple(
+            StoredSnapshot(
+                snapshot=MarketSnapshot.model_validate_json(snap),
+                market=SourceMarketMapping.model_validate_json(market),
+                response=SourceResponse.model_validate_json(response),
+                provenance=DataProvenance.model_validate_json(provenance),
+                usage_policy=DataUsagePolicy.model_validate_json(policy),
+                status=status,
+                ingested_at=ingested,
+                available_at=available,
+                expires_at=expiry,
+                catalog=InstrumentCatalog.model_validate_json(catalog) if catalog else None,
+                quality_issues=_ISSUES.validate_json(issues),
+            )
+            for (
+                snap,
+                market,
+                response,
+                provenance,
+                policy,
+                status,
+                ingested,
+                available,
+                expiry,
+                catalog,
+                issues,
+            ) in rows
+        )
+
+    def get_snapshot(
+        self,
+        source_id: str,
+        snapshot_id: str,
+        *,
+        source_market_mapping_id: str | None = None,
+        revision: int | None = None,
+        as_of: datetime | None = None,
+    ) -> StoredSnapshot | None:
+        with self._lock:
+            rows = self._select_snapshots(
+                StorageFilter(
+                    source_id=source_id,
+                    source_market_mapping_id=source_market_mapping_id,
+                    as_of=as_of,
+                ),
+                snapshot_id=snapshot_id,
+                revision=revision,
+            )
+            if len(rows) > 1:
+                raise StorageConflictError("Уточните исходный рынок для неоднозначного ключа.")
+            return rows[0] if rows else None
+
+    def list_snapshots(self, selection: StorageFilter | None = None) -> tuple[StoredSnapshot, ...]:
+        with self._lock:
+            return self._select_snapshots(selection or StorageFilter())
+
+    def _select_offers(self, selection: StorageFilter) -> tuple[str, str, list]:
+        cte, params = self._visible(selection)
+        where = ""
+        if selection.instrument_id is not None:
+            where = "WHERE o.instrument_id = ?"
+            params.append(selection.instrument_id)
+        source = f"""
+            FROM market_offer_observations o JOIN visible s USING ({_KEY})
+            {_DELIVERY_JOIN} {where}
+        """
+        return cte, source, params
+
+    def read_observations(
+        self, selection: StorageFilter | None = None
+    ) -> tuple[MarketOfferSnapshot, ...]:
+        with self._lock:
+            cte, source, params = self._select_offers(selection or StorageFilter())
+            rows = self._db.execute(
+                f"""
+                {cte}
+                SELECT s.source_id, s.source_market_mapping_id, s.market_segment_id,
+                       s.snapshot_id, s.revision, CAST(s.observed_at AS VARCHAR),
+                       CAST(r.received_at AS VARCHAR),
+                       json_extract_string(r.provenance_json, '$.provenance_id'),
+                       {_OBSERVATION_SELECTION}
+                {source}
+                ORDER BY s.observed_at, s.source_id, s.market_key, s.snapshot_id,
+                         o.source_instrument_mapping_id
+            """,
+                params,
+            ).fetchall()
+            return tuple(
+                MarketOfferSnapshot(
+                    source_id=source_id,
+                    source_market_mapping_id=mapping,
+                    market_segment_id=segment,
+                    snapshot_id=snapshot,
+                    snapshot_revision=revision,
+                    observed_at=observed,
+                    received_at=received,
+                    provenance_id=provenance,
+                    **dict(zip(OBSERVATION_COLUMNS, fields, strict=True)),
+                )
+                for (
+                    source_id,
+                    mapping,
+                    segment,
+                    snapshot,
+                    revision,
+                    observed,
+                    received,
+                    provenance,
+                    *fields,
+                ) in rows
+            )
+
+    def get_storage_stats(self) -> StorageStats:
+        with self._lock:
+            row = self._db.execute("""
+                SELECT
+                    (SELECT count(*) FROM (
+                        SELECT DISTINCT source_id, market_key, snapshot_id FROM market_snapshots
+                    )),
+                    (SELECT count(*) FROM market_snapshots),
+                    (SELECT count(*) FROM market_offer_observations),
+                    (SELECT count(*) FROM source_responses)
+            """).fetchone()
+            assert row is not None
+            paths = (self._path, self._path.with_name(f"{self._path.name}.wal"))
+            return StorageStats(
+                snapshots=row[0],
+                revisions=row[1],
+                observations=row[2],
+                deliveries=row[3],
+                size_bytes=sum(path.stat().st_size for path in paths if path.is_file()),
+            )
+
+    def export_parquet(
+        self,
+        path: Path,
+        selection: StorageFilter | None = None,
+        *,
+        evidence: tuple[ConditionEvidence, ...] = (),
+    ) -> int:
+        with self._lock:
+            now = self._now()
+            cte, source, params = self._select_offers(selection or StorageFilter())
+            count_row = self._db.execute(f"{cte} SELECT count(*) {source}", params).fetchone()
+            assert count_row is not None
+            count = count_row[0]
+            if count == 0:
+                return 0
+            cte_argument_count = cte.count("?")
+            selected = f"""
+                {cte}, selected AS (
+                    SELECT DISTINCT s.source_id, s.market_key, s.snapshot_id,
+                                    s.revision, s.expires_at
+                    {source}
+                ), applied AS (
+                    SELECT s.*, p.policy_json, r.received_at
+                    FROM selected s JOIN source_responses r USING ({_KEY})
+                    JOIN data_usage_policies p
+                      ON p.source_id = r.source_id AND p.policy_id = r.policy_id
+                    WHERE r.status <> 'NO_UPDATE'
+                )
+            """
+            policies = self._db.execute(
+                f"""
+                {selected}
+                SELECT policy_json, CAST(min(received_at) AS VARCHAR),
+                       CAST(min(expires_at) AS VARCHAR)
+                FROM applied GROUP BY policy_json
+            """,
+                params,
+            ).fetchall()
+            authorization_expiry = None
+            for policy_json, received, expires in policies:
+                policy = DataUsagePolicy.model_validate_json(policy_json)
+                deadline = authorize(
+                    policy,
+                    (
+                        StoragePermission.NORMALIZED,
+                        StoragePermission.ARCHIVE,
+                        StoragePermission.EXPORT,
+                    ),
+                    received_at=_INSTANT.validate_python(received),
+                    now=now,
+                    evidence=evidence,
+                    existing_expiry=_INSTANT.validate_python(expires) if expires else None,
+                )
+                authorization_expiry = earliest(authorization_expiry, deadline)
+            if path.exists() or path.is_symlink():
+                raise StorageError("Файл экспорта уже существует.")
+            query = f"""
+                {selected}, policy_sets AS (
+                    SELECT {_KEY}, to_json(list(DISTINCT policy_json)) AS applicable_policies
+                    FROM applied GROUP BY {_KEY}
+                )
+                SELECT s.source_id, s.source_market_mapping_id, s.market_segment_id,
+                       s.snapshot_id, s.revision, s.observed_at, s.published_at, r.received_at,
+                       r.ingested_at, s.available_at,
+                       least(s.expires_at, ?::TIMESTAMPTZ) AS expires_at,
+                       s.completeness, s.content_fingerprint, s.provider_fingerprint,
+                       s.normalizer_version, r.response_id, r.provenance_json,
+                       r.policy_id, p.policy_json,
+                       (SELECT q.applicable_policies FROM policy_sets q
+                        WHERE q.source_id = s.source_id AND q.market_key = s.market_key
+                          AND q.snapshot_id = s.snapshot_id AND q.revision = s.revision)
+                       AS applicable_policies, s.market_json, {_OBSERVATION_SELECTION}
+                {source}
+            """
+            temporary = None
+            try:
+                with NamedTemporaryFile(dir=path.parent, suffix=".parquet", delete=False) as file:
+                    temporary = Path(file.name)
+                sql_path = str(temporary).replace("'", "''")
+                self._db.execute(
+                    f"COPY ({query}) TO '{sql_path}' (FORMAT PARQUET)",
+                    [
+                        *params,
+                        authorization_expiry,
+                        *params[cte_argument_count:],
+                    ],
+                )
+                temporary.chmod(0o600)
+                path.hardlink_to(temporary)
+            except (duckdb.Error, OSError) as error:
+                raise StorageError("Не удалось создать Parquet-экспорт.") from error
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+            return count
