@@ -1,6 +1,6 @@
 # QuantCore
 
-Модульная платформа алгоритмической торговли. Первый рынок — европейский аукцион World of Warcraft: Forever. Сейчас доступен каркас проекта с конфигурацией и логированием.
+Модульная платформа алгоритмической торговли. Первый рынок — европейский аукцион World of Warcraft: Forever. Сейчас доступны инициализация приложения, модели предложения и синтетический адаптер.
 
 ## Установка и запуск
 
@@ -39,6 +39,21 @@ git diff --check
 ```
 
 Для подтверждения офлайн-запуска в уже установленном окружении выполните `uv run --offline --locked pytest`.
+
+## Синтетический адаптер
+
+В установленном окружении можно выполнить этот пример без сети и API-ключей.
+
+```python
+from quantcore.adapters.base import SnapshotRequest
+from quantcore.adapters.synthetic import SyntheticAdapter
+
+adapter = SyntheticAdapter()
+result = adapter.fetch_snapshot(SnapshotRequest(market=adapter.market_mapping))
+print(result.source_type, result.status, len(result.observations))
+```
+
+Вывод — `SYNTHETIC NEW 3`. Варианты результата, контракт и классификация ошибок описаны в [TASK-004](docs/tasks/TASK-004.md).
 
 ## Документация проекта
 
