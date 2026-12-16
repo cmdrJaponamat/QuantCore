@@ -152,9 +152,12 @@ class DuckDBStorage:
     ) -> SaveResult:
         with self._lock:
             now = self._now()
+            permissions = (StoragePermission.NORMALIZED, StoragePermission.ARCHIVE)
+            if result.response.bronze_archive_id is not None:
+                permissions += (StoragePermission.RAW,)
             expiry = authorize(
                 result.usage_policy,
-                (StoragePermission.NORMALIZED, StoragePermission.ARCHIVE),
+                permissions,
                 received_at=result.response.received_at,
                 now=now,
                 evidence=evidence,
@@ -185,8 +188,15 @@ class DuckDBStorage:
         snapshot = result.snapshot
         rejected = response.records_rejected or 0
         # Silver receives only approved normalizations and allowlisted response metadata.
-        response_json = response.model_dump_json(
-            exclude={"raw_body", "raw_reference", "raw_checksum"}
+        hidden_response_fields = {"raw_body", "raw_reference", "raw_checksum"}
+        archive_id = response.bronze_archive_id
+        response_identity = response.model_dump_json(
+            exclude=hidden_response_fields | {"bronze_archive_id"}
+        )
+        response_json = (
+            response.model_dump_json(exclude=hidden_response_fields)
+            if archive_id is not None
+            else response_identity
         )
         provenance_json = provenance.model_dump_json(exclude={"raw_checksum"})
         catalog_content = None
@@ -213,7 +223,7 @@ class DuckDBStorage:
             (
                 payload,
                 snapshot_id,
-                response_json,
+                response_identity,
                 provenance_json,
                 policy.model_dump(mode="json"),
                 result.market.model_dump(mode="json"),
@@ -230,7 +240,8 @@ class DuckDBStorage:
         )
         previous = self._db.execute(
             """
-            SELECT delivery_fingerprint, snapshot_id, revision, CAST(expires_at AS VARCHAR)
+            SELECT delivery_fingerprint, snapshot_id, revision, CAST(expires_at AS VARCHAR),
+                   json_extract_string(response_json, '$.bronze_archive_id')
             FROM source_responses WHERE source_id = ? AND response_id = ?
         """,
             [source, response.response_id],
@@ -242,6 +253,16 @@ class DuckDBStorage:
                 raise StoragePolicyError("Истёк разрешённый срок хранения доставки.")
             if snapshot is not None:
                 self._tighten_expiry(source, market_key, previous[1], previous[2], expiry)
+            if archive_id is not None and previous[4] != archive_id:
+                if previous[4] is not None:
+                    raise StorageConflictError("Доставка уже связана с другим объектом Bronze.")
+                self._db.execute(
+                    """
+                    UPDATE source_responses SET response_json = ?
+                    WHERE source_id = ? AND response_id = ?
+                """,
+                    [response_json, source, response.response_id],
+                )
             return SaveResult(
                 status=SaveStatus.NO_UPDATE if snapshot is None else SaveStatus.DUPLICATE,
                 snapshot_id=previous[1],
@@ -669,6 +690,21 @@ class DuckDBStorage:
                     provenance,
                     *fields,
                 ) in rows
+            )
+
+    def has_archived_response(self, source_id: str, archive_id: str) -> bool:
+        with self._lock:
+            return (
+                self._db.execute(
+                    """
+                SELECT 1 FROM source_responses
+                WHERE source_id = ?
+                  AND json_extract_string(response_json, '$.bronze_archive_id') = ?
+                LIMIT 1
+            """,
+                    [source_id, archive_id],
+                ).fetchone()
+                is not None
             )
 
     def get_storage_stats(self) -> StorageStats:

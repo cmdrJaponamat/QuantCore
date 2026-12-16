@@ -19,8 +19,8 @@
 | TASK-003 | [Project Initialization](tasks/TASK-003.md) | TASK-002 | DONE |
 | TASK-004 | [Market Data Adapter Interface](tasks/TASK-004.md) | TASK-003 | DONE |
 | TASK-005 | [WoW Forever Market Adapter](tasks/TASK-005.md) | TASK-004 | DONE |
-| TASK-006 | [Data Storage Layer](tasks/TASK-006.md) | TASK-004 | REVIEW |
-| TASK-007 | Data Collector | TASK-005, TASK-006 | NOT_STARTED |
+| TASK-006 | [Data Storage Layer](tasks/TASK-006.md) | TASK-004 | DONE |
+| TASK-007 | [Data Collector](tasks/TASK-007.md) | TASK-005, TASK-006 | REVIEW |
 | TASK-012 | Multi-Market Architecture Validation | TASK-007 и готовность компонентов для проверяемых сценариев | NOT_STARTED |
 | TASK-008 | Historical Data Backfill | TASK-007 | NOT_STARTED |
 | TASK-009 | Data Quality Engine | TASK-007 | NOT_STARTED |
@@ -33,6 +33,10 @@
 Владелец принял TASK-002. TASK-001 остаётся `BLOCKED` по условиям использования данных. Дополнительное разрешение у Umbral Market запрашивать не планируется. Разработка инфраструктуры может продолжаться на синтетических данных. Долгосрочный архив WoW и обучение на данных с неподтверждёнными правами отложены. `UNKNOWN` не даёт разрешения. [Решение и ограничения](decisions/ADR-001-market-data-source.md)
 
 TASK-012 перенесена после TASK-007 для ранней проверки финансового адаптера на общих контрактах сборщика и хранилища. Начать можно при готовности компонентов для проверяемого сценария. TASK-011 больше не предшествует этой проверке. Сценарии с планировщиком и полным контролем качества проверяются после готовности TASK-009 и TASK-010. TASK-013 учитывает обе ветки.
+
+## Phase 1.5 — WoW Integration
+
+Отдельное направление после появления проверенного контура сбора. Игровой аддон и QuantCore Bridge должны в будущем поддерживать собственный журнал покупок и продаж игрока, сведения об инвентаре и золоте и передачу торговых рекомендаций. События игрока имеют собственное происхождение и охват. Границы этапа и задачи реализации будут определены отдельно. Основная ветка Phase 1 сохраняет TASK-008–011, TASK-012 и итоговую TASK-013.
 
 ## Критерии для машинного обучения
 

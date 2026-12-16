@@ -28,6 +28,9 @@ def make_snapshot(index: int, count: int) -> SnapshotResult:
         {
             **dict(result),
             "catalog": None,
+            "response": result.response.model_copy(
+                update={"records_received": count, "records_rejected": 0}
+            ),
             "observations": tuple(
                 template.model_copy(
                     update={

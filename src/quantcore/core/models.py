@@ -298,6 +298,9 @@ class SourceResponse(DomainModel):
     records_rejected: Count | None = None
     raw_checksum: Label | None = None
     raw_reference: Label | None = Field(default=None, repr=False)
+    bronze_archive_id: (
+        Annotated[str, StringConstraints(strict=True, pattern=r"^[a-f0-9]{64}$")] | None
+    ) = None
     raw_body: StrictBytes | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")

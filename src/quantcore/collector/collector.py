@@ -1,0 +1,334 @@
+"""Orchestrate one adapter request and, when allowed, one storage write."""
+
+import logging
+from collections import deque
+from collections.abc import Callable
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from pydantic import TypeAdapter, ValidationError
+
+from quantcore.adapters.base import MarketDataAdapter, SnapshotRequest, SnapshotResult
+from quantcore.collector.errors import CollectionValidationError, ErrorCategory
+from quantcore.collector.models import (
+    CollectionMode,
+    CollectionRequest,
+    CollectionRun,
+    CollectionStatus,
+    RawStatus,
+)
+from quantcore.core.enums import Operation, SnapshotStatus, SourceType
+from quantcore.core.errors import (
+    AdapterError,
+    AuthenticationError,
+    ConfigurationError,
+    InvalidResponseError,
+    RateLimitError,
+    SchemaMismatchError,
+    SourceUnavailableError,
+    UnsupportedOperationError,
+)
+from quantcore.core.models import Instant, SnapshotIdentity
+from quantcore.storage.base import SaveStatus, Storage, StorageError, StoragePolicyError
+from quantcore.storage.policy import ConditionEvidence, StoragePermission, authorize
+from quantcore.storage.raw import RawArchive, RawReceipt
+
+_LOG = logging.getLogger(__name__)
+_INSTANT = TypeAdapter(Instant)
+_SUCCESS_STATUS = {
+    SnapshotStatus.NEW: CollectionStatus.SUCCESS,
+    SnapshotStatus.EMPTY: CollectionStatus.EMPTY,
+    SnapshotStatus.PARTIAL: CollectionStatus.PARTIAL,
+    SnapshotStatus.NO_UPDATE: CollectionStatus.NO_UPDATE,
+}
+_ADAPTER_FAILURES = (
+    (SourceUnavailableError, ErrorCategory.SOURCE_UNAVAILABLE),
+    (RateLimitError, ErrorCategory.RATE_LIMIT),
+    (AuthenticationError, ErrorCategory.AUTHENTICATION),
+    (SchemaMismatchError, ErrorCategory.SCHEMA_MISMATCH),
+    (InvalidResponseError, ErrorCategory.INVALID_RESPONSE),
+    (UnsupportedOperationError, ErrorCategory.UNSUPPORTED_OPERATION),
+    (ConfigurationError, ErrorCategory.CONFIGURATION),
+    (AdapterError, ErrorCategory.ADAPTER),
+)
+
+
+class Collector:
+    """The caller owns the injected resources and their lifetimes."""
+
+    def __init__(
+        self,
+        adapter: MarketDataAdapter,
+        *,
+        storage: Storage | None = None,
+        raw_archive: RawArchive | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        new_run_id: Callable[[], str] = lambda: str(uuid4()),
+    ) -> None:
+        self._adapter = adapter
+        self._storage = storage
+        self._raw_archive = raw_archive
+        self._clock = clock
+        self._new_run_id = new_run_id
+        self._history: deque[CollectionRun] = deque(maxlen=100)
+
+    @property
+    def last_run(self) -> CollectionRun | None:
+        return self._history[-1] if self._history else None
+
+    def list_runs(self) -> tuple[CollectionRun, ...]:
+        """Return at most 100 metadata-only reports from this process."""
+        return tuple(self._history)
+
+    def pending_raw(self) -> tuple[RawReceipt, ...]:
+        """Find completed Bronze artifacts without a committed link in Silver."""
+        if self._raw_archive is None or self._storage is None:
+            raise StorageError("Для сверки необходимы Bronze и Silver.")
+        receipts = self._raw_archive.list_receipts()
+        if not receipts:
+            return ()
+        self._storage.initialize()
+        return tuple(
+            receipt
+            for receipt in receipts
+            if not self._storage.has_archived_response(receipt.source_id, receipt.archive_id)
+        )
+
+    def collect(
+        self, request: CollectionRequest, *, evidence: tuple[ConditionEvidence, ...] = ()
+    ) -> CollectionRun:
+        incoming = request.snapshot_request
+        started = self._now()
+        run_id = incoming.run_id or self._new_run_id()
+        known = incoming.known_snapshot
+        snapshot_request = SnapshotRequest(
+            market=incoming.market,
+            known_snapshot=SnapshotIdentity(
+                snapshot_id=known.snapshot_id,
+                revision=known.revision,
+                content_fingerprint=known.content_fingerprint,
+            )
+            if known is not None
+            else None,
+            run_id=run_id,
+        )
+        market = snapshot_request.market
+        market_id = market.market_segment_id or market.source_market_mapping_id
+        _LOG.info(
+            "collection_started run_id=%s source_id=%s market_id=%s mode=%s started_at=%s",
+            run_id,
+            market.source_id,
+            market_id,
+            request.mode,
+            started.isoformat(),
+        )
+
+        result = None
+        saved = None
+        receipt = None
+        raw_status = RawStatus.SKIPPED
+        error_category = None
+        safe_message = None
+        adapter_error = None
+        raw_stage = False
+        try:
+            source = self._adapter.source
+            if market.source_id != source.source_id or (
+                request.mode == CollectionMode.PERSIST and self._storage is None
+            ):
+                raise ConfigurationError(
+                    source_id=source.source_id, operation=Operation.FETCH_SNAPSHOT
+                )
+            if not self._adapter.get_capabilities().supports_snapshot:
+                raise UnsupportedOperationError(
+                    source_id=source.source_id,
+                    operation=Operation.FETCH_SNAPSHOT,
+                )
+            fetched = self._adapter.fetch_snapshot(snapshot_request)
+            result = _validate_result(fetched, snapshot_request, source.source_type)
+
+            if request.mode == CollectionMode.PERSIST:
+                storage = self._storage
+                assert storage is not None
+                raw = request.archive_raw and result.response.raw_body is not None
+                if raw and self._raw_archive is None:
+                    raise ConfigurationError(
+                        source_id=source.source_id,
+                        operation=Operation.FETCH_SNAPSHOT,
+                    )
+                if request.archive_raw and not raw:
+                    raw_status = RawStatus.UNAVAILABLE
+                self._authorize_persistence(result, raw=raw, evidence=evidence)
+
+                if raw:
+                    assert self._raw_archive is not None
+                    raw_stage = True
+                    receipt = self._raw_archive.save(result, evidence=evidence)
+                    raw_status = RawStatus.PENDING_SILVER
+                    if receipt.expires_at is not None:
+                        raise StoragePolicyError("Архиву требуется автоматическое удаление.")
+                    result = result.model_copy(
+                        update={
+                            "response": result.response.model_copy(
+                                update={"bronze_archive_id": receipt.archive_id}
+                            ),
+                        }
+                    )
+                    raw_stage = False
+                storage.initialize()
+                outcome = storage.save_snapshot(result, evidence=evidence)
+                if (outcome.status == SaveStatus.NO_UPDATE) != (
+                    result.status == SnapshotStatus.NO_UPDATE
+                ) or outcome.observations_written + outcome.duplicates != len(result.observations):
+                    raise StorageError("Отчёт записи не согласован с полученным результатом.")
+                saved = outcome
+                if receipt is not None:
+                    raw_status = RawStatus.LINKED
+            status = _SUCCESS_STATUS[result.status]
+        except AdapterError as error:
+            status = CollectionStatus.FAILED
+            adapter_error = error
+            for error_type, category in _ADAPTER_FAILURES:
+                if isinstance(error, error_type):
+                    error_category, safe_message = category, error_type.description
+                    break
+        except (ValidationError, CollectionValidationError):
+            status = CollectionStatus.FAILED
+            error_category = ErrorCategory.VALIDATION
+            safe_message = "Ответ не прошёл проверку контракта сбора."
+        except StoragePolicyError:
+            status = CollectionStatus.POLICY_BLOCKED
+            error_category = ErrorCategory.POLICY
+            safe_message = "Политика или обязательный срок хранения блокирует запись."
+        except StorageError:
+            status = CollectionStatus.FAILED
+            if raw_stage:
+                error_category = ErrorCategory.RAW_STORAGE
+                safe_message = "Не удалось записать исходный ответ."
+            else:
+                error_category = ErrorCategory.STORAGE
+                safe_message = "Не удалось подтвердить запись нормализованного снимка."
+
+        finished = max(started, self._now())
+        snapshot = (result.snapshot or result.previous_snapshot) if result is not None else None
+        response = result.response if result is not None else None
+        validated = None
+        if result is not None and (
+            result.status != SnapshotStatus.NO_UPDATE or result.response.records_received == 0
+        ):
+            validated = len(result.observations)
+        run = CollectionRun(
+            run_id=run_id,
+            source_id=market.source_id,
+            market_segment_id=market.market_segment_id,
+            source_market_mapping_id=market.source_market_mapping_id,
+            collection_mode=request.mode,
+            started_at=started,
+            finished_at=finished,
+            duration=finished - started,
+            status=status,
+            snapshot_status=result.status if result is not None else None,
+            save_status=saved.status if saved else None,
+            records_received=response.records_received if response else None,
+            records_validated=validated,
+            records_rejected=response.records_rejected if response else None,
+            records_saved=saved.observations_written if saved else None,
+            duplicate_count=saved.duplicates if saved else None,
+            revision_count=saved.new_revisions if saved else None,
+            snapshot_id=saved.snapshot_id if saved else snapshot.snapshot_id if snapshot else None,
+            revision=saved.revision if saved else snapshot.revision if snapshot else None,
+            source_response_id=response.response_id if response else None,
+            raw_status=raw_status,
+            bronze_archive_id=receipt.archive_id if receipt else None,
+            error_category=error_category,
+            safe_error_message=safe_message,
+            retryable=adapter_error.retryable if adapter_error is not None else None,
+            retry_after=adapter_error.retry_after
+            if isinstance(adapter_error, RateLimitError)
+            else None,
+            http_status=adapter_error.http_status
+            if adapter_error
+            else response.http_status
+            if response
+            else None,
+        )
+        self._history.append(run)
+        _LOG.log(
+            logging.WARNING if error_category else logging.INFO,
+            "collection_finished run_id=%s source_id=%s market_id=%s mode=%s "
+            "finished_at=%s duration_seconds=%.6f status=%s received=%s validated=%s "
+            "rejected=%s saved=%s duplicates=%s revisions=%s save_status=%s raw_status=%s "
+            "error=%s http_status=%s retryable=%s retry_after=%s",
+            run.run_id,
+            run.source_id,
+            market_id,
+            run.collection_mode,
+            run.finished_at.isoformat(),
+            run.duration.total_seconds(),
+            run.status,
+            run.records_received,
+            run.records_validated,
+            run.records_rejected,
+            run.records_saved,
+            run.duplicate_count,
+            run.revision_count,
+            run.save_status,
+            run.raw_status,
+            run.error_category,
+            run.http_status,
+            run.retryable,
+            run.retry_after,
+        )
+        return run
+
+    def _now(self) -> datetime:
+        return _INSTANT.validate_python(self._clock())
+
+    def _authorize_persistence(
+        self,
+        result: SnapshotResult,
+        *,
+        raw: bool,
+        evidence: tuple[ConditionEvidence, ...],
+    ) -> None:
+        permissions = (StoragePermission.NORMALIZED, StoragePermission.ARCHIVE)
+        if raw:
+            permissions += (StoragePermission.RAW,)
+        expiry = authorize(
+            result.usage_policy,
+            permissions,
+            received_at=result.response.received_at,
+            now=self._now(),
+            evidence=evidence,
+        )
+        if expiry is not None:
+            raise StoragePolicyError(
+                "Постоянному хранению с TTL требуется автоматическое удаление."
+            )
+
+
+def _validate_result(
+    result: SnapshotResult, request: SnapshotRequest, source_type: SourceType
+) -> SnapshotResult:
+    if not isinstance(result, SnapshotResult):
+        raise CollectionValidationError()
+    result = SnapshotResult.model_validate(dict(result))
+    if (
+        result.market != request.market
+        or result.source_type != source_type
+        or result.provenance.run_id != request.run_id
+        or result.response.bronze_archive_id is not None
+    ):
+        raise CollectionValidationError()
+    if result.status == SnapshotStatus.NO_UPDATE:
+        if result.previous_snapshot != request.known_snapshot:
+            raise CollectionValidationError()
+    else:
+        validated = len(result.observations)
+        received = result.response.records_received
+        rejected = result.response.records_rejected
+        if received is not None and (
+            (validated > received) or (rejected is not None and validated + rejected != received)
+        ):
+            raise CollectionValidationError()
+    return result

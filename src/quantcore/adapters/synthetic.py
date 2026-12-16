@@ -270,7 +270,7 @@ class SyntheticAdapter(MarketDataAdapter):
                 source_type=_SYNTHETIC,
                 status=SnapshotStatus.NO_UPDATE,
                 previous_snapshot=identity,
-                response=response,
+                response=response.model_copy(update={"records_received": 0, "records_rejected": 0}),
                 provenance=provenance,
                 usage_policy=self.usage_policy,
             )
@@ -317,7 +317,9 @@ class SyntheticAdapter(MarketDataAdapter):
             source_type=_SYNTHETIC,
             status=status,
             snapshot=snapshot,
-            response=response,
+            response=response.model_copy(
+                update={"records_received": len(observations), "records_rejected": 0}
+            ),
             provenance=provenance,
             usage_policy=self.usage_policy,
             observations=observations,

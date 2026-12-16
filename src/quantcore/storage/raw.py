@@ -128,6 +128,15 @@ class RawArchive:
             )
             return receipt, envelope.body
 
+    def list_receipts(self) -> tuple[RawReceipt, ...]:
+        """Return safe metadata for completed archive files, including unlinked ones."""
+        with self._lock:
+            return tuple(
+                self._load(path.name.removesuffix(".json.gz")).receipt
+                for path in sorted(self._root.glob("*.json.gz"))
+                if re.fullmatch(r"[a-f0-9]{64}\.json\.gz", path.name)
+            )
+
     def cleanup_pending(self) -> int:
         """Remove files left by a previous interrupted writer."""
         with self._lock:

@@ -97,6 +97,17 @@ with TemporaryDirectory() as directory:
 
 Вывод — `SAVED 3`. Нагрузочная проверка запускается отдельно командой `uv run --offline --locked python scripts/benchmark_storage.py`. Доступ к сети и реальные рыночные данные ей не нужны. [Схема, политика и результаты](docs/tasks/TASK-006.md)
 
+## Разовый сбор данных
+
+```bash
+uv run python scripts/collect_once.py --source synthetic --mode persist --db /tmp/quantcore-collector.duckdb
+uv run python scripts/collect_once.py --source umbral --mode dry-run
+```
+
+Первая команда выполняет полный цикл на синтетических данных. Для `persist` путь `--db` можно задать явно, по умолчанию используется `<source>.duckdb` в каталоге данных из конфигурации. Вторая команда обращается к Umbral Market один раз, обрабатывает данные в памяти и выводит только статистику с атрибуцией источника. `dry-run` используется по умолчанию для обоих источников.
+
+Скрипт выводит JSON-отчёт. Коды завершения — `0` для `SUCCESS`, `EMPTY` и `NO_UPDATE`, `1` при ошибке сбора или записи, `2` при запрете политики или ошибке запуска, `3` для `PARTIAL`. [Режимы, отчёты и восстановление](docs/tasks/TASK-007.md)
+
 ## Документация проекта
 
 - [Описание и цели](PROJECT.md)
