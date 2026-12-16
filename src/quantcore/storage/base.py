@@ -6,7 +6,8 @@ from typing import TYPE_CHECKING, Protocol, Self
 
 from pydantic import model_validator
 
-from quantcore.adapters.base import InstrumentCatalog, SnapshotResult
+from quantcore.adapters.base import InstrumentCatalog, MarketBarResult, SnapshotResult
+from quantcore.core.bars import MarketBar
 from quantcore.core.enums import SnapshotStatus
 from quantcore.core.models import (
     Count,
@@ -127,3 +128,13 @@ class Storage(Protocol):
     def get_storage_stats(self) -> StorageStats: ...
 
     def close(self) -> None: ...
+
+
+class BarStorage(Protocol):
+    def initialize(self) -> None: ...
+
+    def save_bars(
+        self, result: MarketBarResult, *, evidence: tuple["ConditionEvidence", ...] = ()
+    ) -> SaveResult: ...
+
+    def read_bars(self, selection: StorageFilter | None = None) -> tuple[MarketBar, ...]: ...

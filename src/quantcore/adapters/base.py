@@ -5,6 +5,7 @@ from typing import Self
 
 from pydantic import Field, StrictBool, model_validator
 
+from quantcore.core.bars import MarketBar, aligned
 from quantcore.core.enums import (
     AvailabilityBasis,
     Completeness,
@@ -20,6 +21,7 @@ from quantcore.core.errors import UnsupportedOperationError
 from quantcore.core.models import (
     AdapterCapabilities,
     Amount,
+    Count,
     DataProvenance,
     DataQualityIssue,
     DataSource,
@@ -101,6 +103,28 @@ class HistoryRequest(MarketRequest):
             not in (None, self.market.source_market_mapping_id)
         ):
             raise ValueError("история запрошена для инструмента другого рынка или источника")
+        return self
+
+
+class MarketBarRequest(MarketRequest):
+    symbol: Id
+    timeframe: Resolution
+    limit: Count = Field(ge=1)
+    start: Instant | None = None
+    end: Instant | None = None
+
+    @model_validator(mode="after")
+    def check_range(self) -> Self:
+        if (self.start is None) != (self.end is None) or (
+            self.start is not None
+            and self.end is not None
+            and (
+                self.start >= self.end
+                or not aligned(self.start, self.timeframe)
+                or not aligned(self.end, self.timeframe)
+            )
+        ):
+            raise ValueError("задайте обе границы периода UTC по таймфрейму")
         return self
 
 
@@ -310,6 +334,46 @@ class HistoryResult(AdapterResult):
         return self
 
 
+class MarketBarResult(AdapterResult):
+    status: SnapshotStatus
+    symbol: Id
+    timeframe: Resolution
+    observations: tuple[MarketBar, ...]
+    catalog: InstrumentCatalog
+
+    @model_validator(mode="after")
+    def check_bars(self) -> Self:
+        status = self.status
+        rows = self.observations
+        if (
+            status == SnapshotStatus.NO_UPDATE
+            or (status == SnapshotStatus.EMPTY and rows)
+            or (status == SnapshotStatus.NEW and not rows)
+            or self.catalog.market != self.market
+            or self.catalog.source_type != self.source_type
+            or self.market.market_segment_id is None
+            or len(self.catalog.instruments) != 1
+        ):
+            raise ValueError("несогласованный результат получения свечей")
+        item = self.catalog.instruments[0]
+        if (
+            item.symbol != self.symbol
+            or len({bar.open_time for bar in rows}) != len(rows)
+            or any(
+                bar.provenance != self.provenance
+                or bar.market_segment_id != self.market.market_segment_id
+                or bar.timeframe != self.timeframe
+                or bar.instrument_id != item.instrument_id
+                or bar.quote_currency != item.quote_asset
+                or bar.volume_unit != item.unit_of_measure
+                or bar.revision is not None
+                for bar in rows
+            )
+        ):
+            raise ValueError("свечи должны соответствовать инструменту и запросу")
+        return self
+
+
 class HealthCheckResult(DomainModel):
     source_id: Id
     source_type: SourceType
@@ -340,6 +404,11 @@ class MarketDataAdapter(ABC):
     def fetch_history(self, request: HistoryRequest) -> HistoryResult:
         raise UnsupportedOperationError(
             source_id=self.source.source_id, operation=Operation.FETCH_HISTORY
+        )
+
+    def fetch_bars(self, request: MarketBarRequest) -> MarketBarResult:
+        raise UnsupportedOperationError(
+            source_id=self.source.source_id, operation=Operation.FETCH_BARS
         )
 
     def health_check(self) -> HealthCheckResult:

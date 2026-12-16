@@ -97,12 +97,16 @@ class AuctionSegmentAttributes(DomainModel):
     auction_house: Id
 
 
+class SpotSegmentAttributes(DomainModel):
+    venue: Id
+
+
 class MarketSegment(DomainModel):
     market_segment_id: Id
     market_id: Id
     segment_key: Id
     name: Label | None = None
-    attributes: AuctionSegmentAttributes | None = None
+    attributes: AuctionSegmentAttributes | SpotSegmentAttributes | None = None
 
 
 class AdapterCapabilities(DomainModel):
@@ -111,6 +115,7 @@ class AdapterCapabilities(DomainModel):
     supports_catalog: StrictBool
     requires_authentication: StrictBool
     history_resolutions: frozenset[Resolution] = frozenset()
+    bar_resolutions: frozenset[Resolution] = frozenset()
 
     @property
     def supports_history(self) -> bool:
@@ -128,6 +133,8 @@ class AdapterCapabilities(DomainModel):
     def check_capabilities(self) -> Self:
         if (MarketDataType.OFFER_HISTORY in self.data_types) != self.supports_history:
             raise ValueError("история предложения требует указания доступных разрешений")
+        if (MarketDataType.MARKET_BAR in self.data_types) != bool(self.bar_resolutions):
+            raise ValueError("рыночные свечи требуют указания доступных разрешений")
         if (MarketDataType.OFFER_SNAPSHOT in self.data_types) != self.supports_snapshot:
             raise ValueError("признак снимков должен соответствовать наличию OFFER_SNAPSHOT")
         return self

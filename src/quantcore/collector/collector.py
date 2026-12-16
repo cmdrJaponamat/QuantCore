@@ -8,7 +8,13 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter, ValidationError
 
-from quantcore.adapters.base import MarketDataAdapter, SnapshotRequest, SnapshotResult
+from quantcore.adapters.base import (
+    MarketBarRequest,
+    MarketBarResult,
+    MarketDataAdapter,
+    SnapshotRequest,
+    SnapshotResult,
+)
 from quantcore.collector.errors import CollectionValidationError, ErrorCategory
 from quantcore.collector.models import (
     CollectionMode,
@@ -17,7 +23,7 @@ from quantcore.collector.models import (
     CollectionStatus,
     RawStatus,
 )
-from quantcore.core.enums import Operation, SnapshotStatus, SourceType
+from quantcore.core.enums import MarketDataType, Operation, SnapshotStatus, SourceType
 from quantcore.core.errors import (
     AdapterError,
     AuthenticationError,
@@ -29,7 +35,7 @@ from quantcore.core.errors import (
     UnsupportedOperationError,
 )
 from quantcore.core.models import Instant, SnapshotIdentity
-from quantcore.storage.base import SaveStatus, Storage, StorageError, StoragePolicyError
+from quantcore.storage.base import BarStorage, SaveStatus, Storage, StorageError, StoragePolicyError
 from quantcore.storage.policy import ConditionEvidence, StoragePermission, authorize
 from quantcore.storage.raw import RawArchive, RawReceipt
 
@@ -60,7 +66,7 @@ class Collector:
         self,
         adapter: MarketDataAdapter,
         *,
-        storage: Storage | None = None,
+        storage: Storage | BarStorage | None = None,
         raw_archive: RawArchive | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         new_run_id: Callable[[], str] = lambda: str(uuid4()),
@@ -82,8 +88,11 @@ class Collector:
 
     def pending_raw(self) -> tuple[RawReceipt, ...]:
         """Find completed Bronze artifacts without a committed link in Silver."""
-        if self._raw_archive is None or self._storage is None:
+        if self._raw_archive is None or not callable(
+            getattr(self._storage, "has_archived_response", None)
+        ):
             raise StorageError("Для сверки необходимы Bronze и Silver.")
+        assert self._storage is not None
         receipts = self._raw_archive.list_receipts()
         if not receipts:
             return ()
@@ -97,22 +106,25 @@ class Collector:
     def collect(
         self, request: CollectionRequest, *, evidence: tuple[ConditionEvidence, ...] = ()
     ) -> CollectionRun:
-        incoming = request.snapshot_request
+        incoming = request.bar_request or request.snapshot_request
+        assert incoming is not None
         started = self._now()
         run_id = incoming.run_id or self._new_run_id()
-        known = incoming.known_snapshot
-        snapshot_request = SnapshotRequest(
-            market=incoming.market,
-            known_snapshot=SnapshotIdentity(
-                snapshot_id=known.snapshot_id,
-                revision=known.revision,
-                content_fingerprint=known.content_fingerprint,
+        bar_request = isinstance(incoming, MarketBarRequest)
+        operation = Operation.FETCH_BARS if bar_request else Operation.FETCH_SNAPSHOT
+        if isinstance(incoming, SnapshotRequest) and incoming.known_snapshot is not None:
+            known = incoming.known_snapshot
+            incoming = incoming.model_copy(
+                update={
+                    "known_snapshot": SnapshotIdentity(
+                        snapshot_id=known.snapshot_id,
+                        revision=known.revision,
+                        content_fingerprint=known.content_fingerprint,
+                    )
+                }
             )
-            if known is not None
-            else None,
-            run_id=run_id,
-        )
-        market = snapshot_request.market
+        market_request = incoming.model_copy(update={"run_id": run_id})
+        market = market_request.market
         market_id = market.market_segment_id or market.source_market_mapping_id
         _LOG.info(
             "collection_started run_id=%s source_id=%s market_id=%s mode=%s started_at=%s",
@@ -133,28 +145,30 @@ class Collector:
         raw_stage = False
         try:
             source = self._adapter.source
+            storage = self._storage
+            save_method = getattr(storage, "save_bars" if bar_request else "save_snapshot", None)
             if market.source_id != source.source_id or (
-                request.mode == CollectionMode.PERSIST and self._storage is None
+                request.mode == CollectionMode.PERSIST and not callable(save_method)
             ):
-                raise ConfigurationError(
-                    source_id=source.source_id, operation=Operation.FETCH_SNAPSHOT
-                )
-            if not self._adapter.get_capabilities().supports_snapshot:
-                raise UnsupportedOperationError(
-                    source_id=source.source_id,
-                    operation=Operation.FETCH_SNAPSHOT,
-                )
-            fetched = self._adapter.fetch_snapshot(snapshot_request)
-            result = _validate_result(fetched, snapshot_request, source.source_type)
+                raise ConfigurationError(source_id=source.source_id, operation=operation)
+            capabilities = self._adapter.get_capabilities()
+            if isinstance(market_request, MarketBarRequest):
+                if market_request.timeframe not in capabilities.bar_resolutions:
+                    raise UnsupportedOperationError(source_id=source.source_id, operation=operation)
+                fetched = self._adapter.fetch_bars(market_request)
+            else:
+                if not capabilities.supports_snapshot:
+                    raise UnsupportedOperationError(source_id=source.source_id, operation=operation)
+                fetched = self._adapter.fetch_snapshot(market_request)
+            result = _validate_result(fetched, market_request, source.source_type)
 
             if request.mode == CollectionMode.PERSIST:
-                storage = self._storage
-                assert storage is not None
+                assert storage is not None and callable(save_method)
                 raw = request.archive_raw and result.response.raw_body is not None
                 if raw and self._raw_archive is None:
                     raise ConfigurationError(
                         source_id=source.source_id,
-                        operation=Operation.FETCH_SNAPSHOT,
+                        operation=operation,
                     )
                 if request.archive_raw and not raw:
                     raw_status = RawStatus.UNAVAILABLE
@@ -176,7 +190,7 @@ class Collector:
                     )
                     raw_stage = False
                 storage.initialize()
-                outcome = storage.save_snapshot(result, evidence=evidence)
+                outcome = save_method(result, evidence=evidence)
                 if (outcome.status == SaveStatus.NO_UPDATE) != (
                     result.status == SnapshotStatus.NO_UPDATE
                 ) or outcome.observations_written + outcome.duplicates != len(result.observations):
@@ -210,7 +224,13 @@ class Collector:
                 safe_message = "Не удалось подтвердить запись нормализованного снимка."
 
         finished = max(started, self._now())
-        snapshot = (result.snapshot or result.previous_snapshot) if result is not None else None
+        snapshot = (
+            (result.snapshot or result.previous_snapshot)
+            if isinstance(result, SnapshotResult)
+            else None
+        )
+        bars = result.observations if isinstance(result, MarketBarResult) else None
+        closed = sum(bar.is_closed for bar in bars) if bars is not None else None
         response = result.response if result is not None else None
         validated = None
         if result is not None and (
@@ -227,7 +247,18 @@ class Collector:
             finished_at=finished,
             duration=finished - started,
             status=status,
-            snapshot_status=result.status if result is not None else None,
+            data_type=MarketDataType.MARKET_BAR if bar_request else MarketDataType.OFFER_SNAPSHOT,
+            snapshot_status=result.status if isinstance(result, SnapshotResult) else None,
+            bar_status=result.status if bars is not None else None,
+            symbol=market_request.symbol if isinstance(market_request, MarketBarRequest) else None,
+            timeframe=market_request.timeframe
+            if isinstance(market_request, MarketBarRequest)
+            else None,
+            bars_closed=closed,
+            bars_open=len(bars) - closed if bars is not None and closed is not None else None,
+            first_bar_open_at=min(bar.open_time for bar in bars) if bars else None,
+            last_bar_open_at=max(bar.open_time for bar in bars) if bars else None,
+            request_duration=response.request_duration if response else None,
             save_status=saved.status if saved else None,
             records_received=response.records_received if response else None,
             records_validated=validated,
@@ -286,7 +317,7 @@ class Collector:
 
     def _authorize_persistence(
         self,
-        result: SnapshotResult,
+        result: SnapshotResult | MarketBarResult,
         *,
         raw: bool,
         evidence: tuple[ConditionEvidence, ...],
@@ -308,11 +339,35 @@ class Collector:
 
 
 def _validate_result(
-    result: SnapshotResult, request: SnapshotRequest, source_type: SourceType
-) -> SnapshotResult:
-    if not isinstance(result, SnapshotResult):
-        raise CollectionValidationError()
-    result = SnapshotResult.model_validate(dict(result))
+    result: SnapshotResult | MarketBarResult,
+    request: SnapshotRequest | MarketBarRequest,
+    source_type: SourceType,
+) -> SnapshotResult | MarketBarResult:
+    if isinstance(request, MarketBarRequest):
+        if not isinstance(result, MarketBarResult):
+            raise CollectionValidationError()
+        result = MarketBarResult.model_validate(dict(result))
+        if (
+            result.symbol != request.symbol
+            or result.timeframe != request.timeframe
+            or len(result.observations) > request.limit
+            or any(
+                (request.start is not None and bar.open_time < request.start)
+                or (request.end is not None and bar.open_time >= request.end)
+                for bar in result.observations
+            )
+        ):
+            raise CollectionValidationError()
+    else:
+        if not isinstance(result, SnapshotResult):
+            raise CollectionValidationError()
+        result = SnapshotResult.model_validate(dict(result))
+        if (
+            result.status == SnapshotStatus.NO_UPDATE
+            and result.previous_snapshot != request.known_snapshot
+        ):
+            raise CollectionValidationError()
+
     if (
         result.market != request.market
         or result.source_type != source_type
@@ -320,10 +375,7 @@ def _validate_result(
         or result.response.bronze_archive_id is not None
     ):
         raise CollectionValidationError()
-    if result.status == SnapshotStatus.NO_UPDATE:
-        if result.previous_snapshot != request.known_snapshot:
-            raise CollectionValidationError()
-    else:
+    if result.status != SnapshotStatus.NO_UPDATE:
         validated = len(result.observations)
         received = result.response.records_received
         rejected = result.response.records_rejected

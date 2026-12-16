@@ -6,9 +6,9 @@ from typing import Annotated, Self
 
 from pydantic import Field, StrictBool, model_validator
 
-from quantcore.adapters.base import SnapshotRequest
+from quantcore.adapters.base import MarketBarRequest, SnapshotRequest
 from quantcore.collector.errors import ErrorCategory
-from quantcore.core.enums import SnapshotStatus
+from quantcore.core.enums import MarketDataType, Resolution, SnapshotStatus
 from quantcore.core.models import Count, DomainModel, HttpStatus, Id, Instant, Label, Revision
 from quantcore.storage.base import SaveStatus
 
@@ -35,9 +35,16 @@ class RawStatus(StrEnum):
 
 
 class CollectionRequest(DomainModel):
-    snapshot_request: SnapshotRequest
+    snapshot_request: SnapshotRequest | None = None
+    bar_request: MarketBarRequest | None = None
     mode: CollectionMode = CollectionMode.DRY_RUN
     archive_raw: StrictBool = False
+
+    @model_validator(mode="after")
+    def check_request(self) -> Self:
+        if (self.snapshot_request is None) == (self.bar_request is None):
+            raise ValueError("задайте один тип запроса рыночных данных")
+        return self
 
 
 class CollectionRun(DomainModel):
@@ -50,7 +57,16 @@ class CollectionRun(DomainModel):
     finished_at: Instant
     duration: Annotated[timedelta, Field(ge=timedelta(0))]
     status: CollectionStatus
+    data_type: MarketDataType = MarketDataType.OFFER_SNAPSHOT
     snapshot_status: SnapshotStatus | None = None
+    bar_status: SnapshotStatus | None = None
+    symbol: Id | None = None
+    timeframe: Resolution | None = None
+    bars_closed: Count | None = None
+    bars_open: Count | None = None
+    first_bar_open_at: Instant | None = None
+    last_bar_open_at: Instant | None = None
+    request_duration: Annotated[timedelta, Field(ge=timedelta(0))] | None = None
     save_status: SaveStatus | None = None
     records_received: Count | None = None
     records_validated: Count | None = None

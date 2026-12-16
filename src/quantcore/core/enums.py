@@ -104,6 +104,7 @@ class VerificationStatus(StrEnum):
 class MarketDataType(StrEnum):
     OFFER_SNAPSHOT = "OFFER_SNAPSHOT"
     OFFER_HISTORY = "OFFER_HISTORY"
+    MARKET_BAR = "MARKET_BAR"
     AUCTION_LISTING = "AUCTION_LISTING"
     OFFER_DEPTH = "OFFER_DEPTH"
 
@@ -117,6 +118,7 @@ class Operation(StrEnum):
     GET_INSTRUMENTS = "get_instruments"
     FETCH_SNAPSHOT = "fetch_snapshot"
     FETCH_HISTORY = "fetch_history"
+    FETCH_BARS = "fetch_bars"
     HEALTH_CHECK = "health_check"
 
 

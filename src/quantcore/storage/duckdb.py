@@ -13,7 +13,8 @@ from typing import Self
 import duckdb
 from pydantic import TypeAdapter
 
-from quantcore.adapters.base import InstrumentCatalog, SnapshotResult
+from quantcore.adapters.base import InstrumentCatalog, MarketBarResult, SnapshotResult
+from quantcore.core.bars import MarketBar
 from quantcore.core.models import (
     DataProvenance,
     DataQualityIssue,
@@ -23,6 +24,13 @@ from quantcore.core.models import (
     MarketSnapshot,
     SourceMarketMapping,
     SourceResponse,
+)
+from quantcore.storage.bars import (
+    BAR_SELECTION,
+    bar_query,
+    prepare_bars,
+    read_bar_rows,
+    save_bar_versions,
 )
 from quantcore.storage.base import (
     SaveResult,
@@ -36,6 +44,7 @@ from quantcore.storage.base import (
 )
 from quantcore.storage.policy import ConditionEvidence, StoragePermission, authorize, earliest
 from quantcore.storage.schema import (
+    BARS_DDL,
     DDL,
     DECIMAL_COLUMNS,
     DECIMAL_TYPE,
@@ -120,9 +129,13 @@ class DuckDBStorage:
                     row = self._db.execute("SELECT version FROM schema_metadata").fetchone()
                     if row is None:
                         self._db.execute(DDL)
+                        self._db.execute(BARS_DDL)
                         self._db.execute(
                             "INSERT INTO schema_metadata VALUES (TRUE, ?)", [SCHEMA_VERSION]
                         )
+                    elif row[0] == 1:
+                        self._db.execute(BARS_DDL)
+                        self._db.execute("UPDATE schema_metadata SET version = ?", [SCHEMA_VERSION])
                     elif row[0] != SCHEMA_VERSION:
                         raise StorageError("Версия физической схемы DuckDB не поддерживается.")
             except (duckdb.Error, OSError, StorageError) as error:
@@ -271,19 +284,7 @@ class DuckDBStorage:
                 rejected=rejected,
             )
 
-        policy_json = policy.model_dump_json()
-        self._db.execute(
-            "INSERT INTO data_usage_policies VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-            [source, policy.usage_policy_id, policy_json],
-        )
-        stored_policy = self._db.execute(
-            """
-            SELECT policy_json FROM data_usage_policies WHERE source_id = ? AND policy_id = ?
-        """,
-            [source, policy.usage_policy_id],
-        ).fetchone()
-        if stored_policy is None or DataUsagePolicy.model_validate_json(stored_policy[0]) != policy:
-            raise StorageConflictError("Идентификатор политики уже занят другим набором условий.")
+        self._ensure_policy(policy)
 
         if snapshot is None:
             known = result.previous_snapshot
@@ -443,9 +444,25 @@ class DuckDBStorage:
             new_revisions=int(bool(history)),
         )
 
+    def _ensure_policy(self, policy: DataUsagePolicy) -> None:
+        source = policy.source_id
+        policy_json = policy.model_dump_json()
+        self._db.execute(
+            "INSERT INTO data_usage_policies VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+            [source, policy.usage_policy_id, policy_json],
+        )
+        stored_policy = self._db.execute(
+            """
+            SELECT policy_json FROM data_usage_policies WHERE source_id = ? AND policy_id = ?
+        """,
+            [source, policy.usage_policy_id],
+        ).fetchone()
+        if stored_policy is None or DataUsagePolicy.model_validate_json(stored_policy[0]) != policy:
+            raise StorageConflictError("Идентификатор политики уже занят другим набором условий.")
+
     def _insert_delivery(
         self,
-        result: SnapshotResult,
+        result: SnapshotResult | MarketBarResult,
         market_key: str,
         snapshot_id: str | None,
         revision: int | None,
@@ -692,6 +709,152 @@ class DuckDBStorage:
                 ) in rows
             )
 
+    def save_bars(
+        self, result: MarketBarResult, *, evidence: tuple[ConditionEvidence, ...] = ()
+    ) -> SaveResult:
+        with self._lock:
+            now = self._now()
+            response = result.response
+            permissions = (StoragePermission.NORMALIZED, StoragePermission.ARCHIVE)
+            if response.bronze_archive_id:
+                permissions += (StoragePermission.RAW,)
+            expiry = authorize(
+                result.usage_policy,
+                permissions,
+                received_at=response.received_at,
+                now=now,
+                evidence=evidence,
+            )
+            if expiry is not None:
+                raise StoragePolicyError("Хранение свечей с TTL требует автоматического удаления.")
+            prepared = prepare_bars(result)
+            response_json = response.model_dump_json(
+                exclude={"raw_body", "raw_reference", "raw_checksum"}
+            )
+            provenance_json = result.provenance.model_dump_json(exclude={"raw_checksum"})
+            fingerprint = _digest(
+                (
+                    "MARKET_BAR",
+                    [
+                        (key, content, bar.available_at.isoformat())
+                        for bar, key, content, _ in prepared
+                    ],
+                    result.model_dump(
+                        mode="json", exclude={"observations", "response", "provenance"}
+                    ),
+                    response.model_dump_json(
+                        exclude={"raw_body", "raw_reference", "raw_checksum", "bronze_archive_id"}
+                    ),
+                    provenance_json,
+                )
+            )
+            try:
+                with self._transaction():
+                    previous = self._db.execute(
+                        """
+                        SELECT delivery_fingerprint,
+                               json_extract_string(response_json, '$.bronze_archive_id')
+                        FROM source_responses WHERE source_id = ? AND response_id = ?
+                        """,
+                        [result.market.source_id, response.response_id],
+                    ).fetchone()
+                    if previous is not None:
+                        if previous[0] != fingerprint or (
+                            previous[1]
+                            and response.bronze_archive_id
+                            and previous[1] != response.bronze_archive_id
+                        ):
+                            raise StorageConflictError("Идентификатор доставки уже занят.")
+                        if response.bronze_archive_id and previous[1] is None:
+                            self._db.execute(
+                                """
+                                UPDATE source_responses SET response_json = ?
+                                WHERE source_id = ? AND response_id = ?
+                                """,
+                                [response_json, result.market.source_id, response.response_id],
+                            )
+                        return SaveResult(
+                            status=SaveStatus.DUPLICATE,
+                            duplicates=len(prepared),
+                            rejected=response.records_rejected or 0,
+                        )
+                    self._ensure_policy(result.usage_policy)
+                    self._insert_delivery(
+                        result,
+                        _market_key(result.market),
+                        None,
+                        None,
+                        now,
+                        None,
+                        response_json,
+                        provenance_json,
+                        fingerprint,
+                    )
+                    return save_bar_versions(self._db, result, prepared, now)
+            except duckdb.Error as error:
+                raise StorageError("Запись свечей в DuckDB отменена.") from error
+
+    def read_bars(self, selection: StorageFilter | None = None) -> tuple[MarketBar, ...]:
+        with self._lock:
+            return read_bar_rows(self._db, selection or StorageFilter(), self._now())
+
+    def export_bars_parquet(
+        self,
+        path: Path,
+        selection: StorageFilter | None = None,
+        *,
+        evidence: tuple[ConditionEvidence, ...] = (),
+    ) -> int:
+        with self._lock:
+            now = self._now()
+            cte, source, params = bar_query(selection or StorageFilter(), now)
+            count = self._db.execute(f"{cte} SELECT count(*) FROM visible", params).fetchone()
+            if count is None or count[0] == 0:
+                return 0
+            cte += """
+                , applied AS (
+                    SELECT v.bar_id, v.revision, p.policy_json, r.received_at
+                    FROM visible v JOIN bar_deliveries d USING (bar_id, revision)
+                    JOIN source_responses r
+                      ON r.source_id = d.source_id AND r.response_id = d.response_id
+                    JOIN data_usage_policies p
+                      ON p.source_id = r.source_id AND p.policy_id = r.policy_id
+                )
+            """
+            policies = self._db.execute(
+                f"{cte} SELECT policy_json, min(received_at) FROM applied GROUP BY policy_json",
+                params,
+            ).fetchall()
+            deadline = None
+            for body, received in policies:
+                deadline = earliest(
+                    deadline,
+                    authorize(
+                        DataUsagePolicy.model_validate_json(body),
+                        (
+                            StoragePermission.NORMALIZED,
+                            StoragePermission.ARCHIVE,
+                            StoragePermission.EXPORT,
+                        ),
+                        received_at=received,
+                        now=now,
+                        evidence=evidence,
+                    ),
+                )
+            query = f"""
+                {cte}
+                SELECT {BAR_SELECTION}, b.bar_id, b.source_market_mapping_id,
+                       r.ingested_at, r.response_id, r.provenance_json,
+                       r.policy_id, ?::TIMESTAMPTZ AS expires_at,
+                       (SELECT to_json(list(DISTINCT a.policy_json)) FROM applied a
+                        WHERE a.bar_id = b.bar_id AND a.revision = b.revision
+                       ) AS applicable_policies
+                {source}
+                ORDER BY b.open_time, b.bar_id
+            """
+            self._copy_parquet(path, query, [*params, deadline])
+            return count[0]
+
     def has_archived_response(self, source_id: str, archive_id: str) -> bool:
         with self._lock:
             return (
@@ -782,8 +945,6 @@ class DuckDBStorage:
                     existing_expiry=_INSTANT.validate_python(expires) if expires else None,
                 )
                 authorization_expiry = earliest(authorization_expiry, deadline)
-            if path.exists() or path.is_symlink():
-                raise StorageError("Файл экспорта уже существует.")
             query = f"""
                 {selected}, policy_sets AS (
                     SELECT {_KEY}, to_json(list(DISTINCT policy_json)) AS applicable_policies
@@ -802,24 +963,27 @@ class DuckDBStorage:
                        AS applicable_policies, s.market_json, {_OBSERVATION_SELECTION}
                 {source}
             """
-            temporary = None
-            try:
-                with NamedTemporaryFile(dir=path.parent, suffix=".parquet", delete=False) as file:
-                    temporary = Path(file.name)
-                sql_path = str(temporary).replace("'", "''")
-                self._db.execute(
-                    f"COPY ({query}) TO '{sql_path}' (FORMAT PARQUET)",
-                    [
-                        *params,
-                        authorization_expiry,
-                        *params[cte_argument_count:],
-                    ],
-                )
-                temporary.chmod(0o600)
-                path.hardlink_to(temporary)
-            except (duckdb.Error, OSError) as error:
-                raise StorageError("Не удалось создать Parquet-экспорт.") from error
-            finally:
-                if temporary is not None:
-                    temporary.unlink(missing_ok=True)
+            self._copy_parquet(
+                path, query, [*params, authorization_expiry, *params[cte_argument_count:]]
+            )
             return count
+
+    def _copy_parquet(self, path: Path, query: str, params: list) -> None:
+        if path.exists() or path.is_symlink():
+            raise StorageError("Файл экспорта уже существует.")
+        temporary = None
+        try:
+            with NamedTemporaryFile(dir=path.parent, suffix=".parquet", delete=False) as file:
+                temporary = Path(file.name)
+            sql_path = str(temporary).replace("'", "''")
+            self._db.execute(
+                f"COPY ({query}) TO '{sql_path}' (FORMAT PARQUET)",
+                params,
+            )
+            temporary.chmod(0o600)
+            path.hardlink_to(temporary)
+        except (duckdb.Error, OSError) as error:
+            raise StorageError("Не удалось создать Parquet-экспорт.") from error
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)

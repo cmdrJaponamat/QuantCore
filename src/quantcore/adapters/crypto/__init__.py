@@ -1,0 +1,1 @@
+"""Public cryptocurrency market adapters."""

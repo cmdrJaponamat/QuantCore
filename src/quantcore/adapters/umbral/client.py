@@ -4,12 +4,12 @@ import json
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from decimal import Decimal
-from email.utils import parsedate_to_datetime
 from time import perf_counter
 from uuid import uuid4
 
 import httpx
 
+from quantcore.adapters.http import parse_retry_after
 from quantcore.adapters.umbral.config import SOURCE_ID, UmbralSettings
 from quantcore.core.enums import Operation
 from quantcore.core.errors import (
@@ -20,20 +20,6 @@ from quantcore.core.errors import (
     SourceUnavailableError,
 )
 from quantcore.core.models import SourceResponse
-
-
-def _retry_after(header: str | None, received_at: datetime) -> timedelta | None:
-    if header is None:
-        return None
-    try:
-        if header.isascii() and header.isdecimal():
-            return timedelta(seconds=int(header))
-        retry_at = parsedate_to_datetime(header)
-        if retry_at.tzinfo is None:
-            return None
-        return max(retry_at - received_at, timedelta(0))
-    except (ValueError, OverflowError):
-        return None
 
 
 def _reject_json_constant(_: str) -> None:
@@ -82,7 +68,7 @@ class UmbralClient:
                 source_id=SOURCE_ID,
                 operation=operation,
                 http_status=status,
-                retry_after=_retry_after(response.headers.get("Retry-After"), received_at),
+                retry_after=parse_retry_after(response.headers.get("Retry-After"), received_at),
             )
         if status in (408, 425) or 500 <= status <= 599:
             raise SourceUnavailableError(
