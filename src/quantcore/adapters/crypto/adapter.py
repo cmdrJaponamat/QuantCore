@@ -26,7 +26,7 @@ from quantcore.adapters.crypto.kraken import (
     KrakenExact,
 )
 from quantcore.adapters.http import parse_retry_after
-from quantcore.core.bars import BAR_PERIODS, MarketBar
+from quantcore.core.bars import BAR_PERIODS, MarketBar, PriceSemantics, StandardPriceMetric
 from quantcore.core.enums import (
     Completeness,
     InstrumentType,
@@ -353,6 +353,8 @@ class CCXTMarketAdapter(MarketDataAdapter):
                         low=low,
                         close=close,
                         volume=volume,
+                        price_semantics=PriceSemantics.TRADE_BASED,
+                        price_metric=StandardPriceMetric.EXECUTED_TRADE,
                         quote_currency=self.config.quote_currency,
                         volume_unit=instrument.unit_of_measure,
                         # A unified six-field injected exchange has no finality signal.

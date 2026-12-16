@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from quantcore.storage.base import StoragePrecisionError
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 PRECISION = 38
 SCALE = 18
 DECIMAL_TYPE = f"DECIMAL({PRECISION}, {SCALE})"
@@ -97,14 +97,27 @@ CREATE TABLE market_bars (
     high {DECIMAL_TYPE} NOT NULL,
     low {DECIMAL_TYPE} NOT NULL,
     close {DECIMAL_TYPE} NOT NULL,
-    volume {DECIMAL_TYPE} NOT NULL,
+    volume {DECIMAL_TYPE},
     quote_currency VARCHAR NOT NULL,
-    volume_unit VARCHAR NOT NULL,
+    volume_unit VARCHAR,
     is_closed BOOLEAN NOT NULL,
     first_response_id VARCHAR NOT NULL,
     available_at TIMESTAMPTZ NOT NULL,
     content_fingerprint VARCHAR NOT NULL,
+    identity_key VARCHAR NOT NULL,
+    instrument_variant_id VARCHAR,
+    price_semantics VARCHAR,
+    price_metric VARCHAR,
+    aggregation_method VARCHAR,
+    aggregation_version VARCHAR,
+    observation_count BIGINT,
+    coverage {DECIMAL_TYPE},
+    completeness VARCHAR NOT NULL,
+    inputs JSON NOT NULL,
     PRIMARY KEY (bar_id, revision),
+    UNIQUE (identity_key, revision),
+    CHECK ((price_semantics IS NULL) = (price_metric IS NULL)),
+    CHECK (volume IS NULL OR volume_unit IS NOT NULL),
     FOREIGN KEY (source_id, first_response_id) REFERENCES source_responses (source_id, response_id)
 );
 CREATE TABLE bar_deliveries (

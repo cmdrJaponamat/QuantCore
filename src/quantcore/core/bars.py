@@ -1,19 +1,61 @@
-"""Financial OHLCV observations with exact amounts and explicit availability."""
+"""Versioned market price observations with explicit price and volume semantics."""
 
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from typing import Self
 
-from pydantic import StrictBool, model_validator
+from pydantic import Field, StrictBool, model_validator
 
-from quantcore.core.enums import Resolution
-from quantcore.core.models import Amount, DataProvenance, DomainModel, Id, Instant, Revision
+from quantcore.core.enums import Completeness, Resolution
+from quantcore.core.models import (
+    Amount,
+    Count,
+    DataProvenance,
+    DataUsagePolicy,
+    DomainModel,
+    Id,
+    Instant,
+    Revision,
+)
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 BAR_PERIODS = {Resolution.HOURLY: timedelta(hours=1), Resolution.DAILY: timedelta(days=1)}
 
 
+class PriceSemantics(StrEnum):
+    TRADE_BASED = "TRADE_BASED"
+    OFFER_BASED = "OFFER_BASED"
+
+
+class StandardPriceMetric(StrEnum):
+    EXECUTED_TRADE = "executed_trade_price"
+    MINIMUM_OFFER = "minimum_offer_price"
+    MEDIAN_OFFER = "median_offer_price"
+    CALCULATED_MARKET = "calculated_market_price"
+
+
 def aligned(time: datetime, timeframe: Resolution) -> bool:
-    return (time - _EPOCH) % BAR_PERIODS[timeframe] == timedelta(0)
+    return timeframe in BAR_PERIODS and (time - _EPOCH) % BAR_PERIODS[timeframe] == timedelta(0)
+
+
+class BarInput(DomainModel):
+    """Stable reference, availability and applicable policy for a contributing observation."""
+
+    observation_id: Id
+    revision: Revision | None = None
+    provenance: DataProvenance
+    available_at: Instant
+    usage_policy: DataUsagePolicy
+
+    @model_validator(mode="after")
+    def check_origin(self) -> Self:
+        if (
+            self.available_at < self.provenance.received_at
+            or self.usage_policy.source_id != self.provenance.source_id
+            or self.usage_policy.usage_policy_id != self.provenance.usage_policy_id
+        ):
+            raise ValueError("несогласованное происхождение исходного наблюдения")
+        return self
 
 
 class MarketBar(DomainModel):
@@ -27,14 +69,33 @@ class MarketBar(DomainModel):
     high: Amount
     low: Amount
     close: Amount
-    volume: Amount
+    volume: Amount | None = None
     quote_currency: Id
-    volume_unit: Id
+    volume_unit: Id | None = None
     is_closed: StrictBool
     received_at: Instant
     available_at: Instant
     revision: Revision | None = None
     provenance: DataProvenance
+    instrument_variant_id: Id | None = None
+    price_semantics: PriceSemantics | None = None
+    price_metric: Id | None = None
+    aggregation_method: Id | None = None
+    aggregation_version: Id | None = None
+    observation_count: Count | None = Field(default=None, ge=1)
+    coverage: Amount | None = Field(default=None, le=1)
+    completeness: Completeness = Completeness.UNKNOWN
+    inputs: tuple[BarInput, ...] = ()
+
+    @property
+    def series_dimensions(self) -> tuple:
+        return (
+            self.instrument_variant_id,
+            self.quote_currency,
+            self.price_semantics,
+            self.price_metric,
+            self.aggregation_method,
+        )
 
     @model_validator(mode="after")
     def check_bar(self) -> Self:
@@ -43,9 +104,9 @@ class MarketBar(DomainModel):
             or self.close_time - self.open_time != BAR_PERIODS[self.timeframe]
         ):
             raise ValueError("свеча должна соответствовать границам таймфрейма UTC")
-        if not (
-            0 < self.low <= min(self.open, self.close) <= max(self.open, self.close) <= self.high
-        ):
+        if not 0 < self.low <= min(self.open, self.close) <= max(
+            self.open, self.close
+        ) <= self.high or (self.observation_count == 1 and self.low != self.high):
             raise ValueError("недопустимый диапазон OHLC")
         if (
             self.received_at < self.open_time
@@ -53,6 +114,29 @@ class MarketBar(DomainModel):
             or (self.is_closed and self.received_at < self.close_time)
             or self.source_id != self.provenance.source_id
             or self.received_at != self.provenance.received_at
+            or any(item.available_at > self.available_at for item in self.inputs)
         ):
             raise ValueError("несогласованное время или происхождение свечи")
+        if (
+            (self.price_semantics is None) != (self.price_metric is None)
+            or (
+                self.price_metric == StandardPriceMetric.EXECUTED_TRADE
+                and self.price_semantics != PriceSemantics.TRADE_BASED
+            )
+            or (
+                self.price_metric
+                in (StandardPriceMetric.MINIMUM_OFFER, StandardPriceMetric.MEDIAN_OFFER)
+                and self.price_semantics != PriceSemantics.OFFER_BASED
+            )
+        ):
+            raise ValueError("ценовой показатель не соответствует семантике цены")
+        if self.volume is not None and self.volume_unit is None:
+            raise ValueError("подтверждённому торговому объёму нужна единица измерения")
+        if (
+            (self.aggregation_version is not None and self.aggregation_method is None)
+            or (self.inputs and not (self.aggregation_method and self.aggregation_version))
+            or len({(i.provenance.source_id, i.observation_id, i.revision) for i in self.inputs})
+            != len(self.inputs)
+        ):
+            raise ValueError("несогласованные метаданные агрегации")
         return self

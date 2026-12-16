@@ -36,7 +36,13 @@ from quantcore.core.errors import (
 )
 from quantcore.core.models import Instant, SnapshotIdentity
 from quantcore.storage.base import BarStorage, SaveStatus, Storage, StorageError, StoragePolicyError
-from quantcore.storage.policy import ConditionEvidence, StoragePermission, authorize
+from quantcore.storage.policy import (
+    ConditionEvidence,
+    StoragePermission,
+    authorize,
+    authorize_derivation,
+    earliest,
+)
 from quantcore.storage.raw import RawArchive, RawReceipt
 
 _LOG = logging.getLogger(__name__)
@@ -161,6 +167,15 @@ class Collector:
                     raise UnsupportedOperationError(source_id=source.source_id, operation=operation)
                 fetched = self._adapter.fetch_snapshot(market_request)
             result = _validate_result(fetched, market_request, source.source_type)
+            if isinstance(result, MarketBarResult) and request.mode == CollectionMode.DRY_RUN:
+                authorize_derivation(
+                    result.observations,
+                    result.usage_policy,
+                    (),
+                    received_at=result.response.received_at,
+                    now=self._now(),
+                    evidence=evidence,
+                )
 
             if request.mode == CollectionMode.PERSIST:
                 assert storage is not None and callable(save_method)
@@ -325,13 +340,23 @@ class Collector:
         permissions = (StoragePermission.NORMALIZED, StoragePermission.ARCHIVE)
         if raw:
             permissions += (StoragePermission.RAW,)
+        now = self._now()
+        received_at = result.response.received_at
         expiry = authorize(
-            result.usage_policy,
-            permissions,
-            received_at=result.response.received_at,
-            now=self._now(),
-            evidence=evidence,
+            result.usage_policy, permissions, received_at=received_at, now=now, evidence=evidence
         )
+        if isinstance(result, MarketBarResult):
+            expiry = earliest(
+                expiry,
+                authorize_derivation(
+                    result.observations,
+                    result.usage_policy,
+                    permissions,
+                    received_at=received_at,
+                    now=now,
+                    evidence=evidence,
+                ),
+            )
         if expiry is not None:
             raise StoragePolicyError(
                 "Постоянному хранению с TTL требуется автоматическое удаление."

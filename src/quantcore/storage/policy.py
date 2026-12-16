@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
 
+from quantcore.core.bars import MarketBar
 from quantcore.core.enums import DataPermission
 from quantcore.core.models import DataUsagePolicy, DomainModel, Id, Instant, Label
 from quantcore.storage.base import StoragePolicyError
@@ -11,6 +12,7 @@ from quantcore.storage.base import StoragePolicyError
 
 class StoragePermission(StrEnum):
     RAW = "raw_storage_allowed"
+    DERIVED = "derived_data_allowed"
     NORMALIZED = "normalized_storage_allowed"
     ARCHIVE = "historical_archive_allowed"
     EXPORT = "export_allowed"
@@ -75,3 +77,30 @@ def authorize(
     if expiry is not None and now >= expiry:
         raise StoragePolicyError("Истёк разрешённый срок хранения данных.")
     return expiry
+
+
+def authorize_derivation(
+    bars: tuple[MarketBar, ...],
+    policy: DataUsagePolicy,
+    permissions: tuple[StoragePermission, ...],
+    *,
+    received_at: datetime,
+    now: datetime,
+    evidence: tuple[ConditionEvidence, ...],
+) -> datetime | None:
+    inputs = [item for bar in bars for item in bar.inputs]
+    if not inputs:
+        return None
+    required = (StoragePermission.DERIVED, *permissions)
+    deadlines = [authorize(policy, required, received_at=received_at, now=now, evidence=evidence)]
+    for item in inputs:
+        deadlines.append(
+            authorize(
+                item.usage_policy,
+                required,
+                received_at=item.provenance.received_at,
+                now=now,
+                evidence=evidence,
+            )
+        )
+    return earliest(*deadlines)

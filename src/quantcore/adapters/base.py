@@ -356,16 +356,24 @@ class MarketBarResult(AdapterResult):
         ):
             raise ValueError("несогласованный результат получения свечей")
         item = self.catalog.instruments[0]
+        variants = {variant.instrument_variant_id for variant in self.catalog.variants}
         if (
             item.symbol != self.symbol
             or len({bar.open_time for bar in rows}) != len(rows)
+            or len({bar.series_dimensions for bar in rows}) > 1
+            or (
+                (self.response.raw_body is not None or self.response.raw_reference is not None)
+                and any(bar.inputs for bar in rows)
+            )
             or any(
                 bar.provenance != self.provenance
                 or bar.market_segment_id != self.market.market_segment_id
                 or bar.timeframe != self.timeframe
                 or bar.instrument_id != item.instrument_id
                 or bar.quote_currency != item.quote_asset
-                or bar.volume_unit != item.unit_of_measure
+                or bar.volume_unit not in (None, item.unit_of_measure)
+                or bar.instrument_variant_id not in variants | {None}
+                or bar.price_semantics is None
                 or bar.revision is not None
                 for bar in rows
             )

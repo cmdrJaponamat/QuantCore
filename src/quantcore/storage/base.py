@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING, Protocol, Self
 from pydantic import model_validator
 
 from quantcore.adapters.base import InstrumentCatalog, MarketBarResult, SnapshotResult
-from quantcore.core.bars import MarketBar
-from quantcore.core.enums import SnapshotStatus
+from quantcore.core.bars import MarketBar, PriceSemantics
+from quantcore.core.enums import Resolution, SnapshotStatus
 from quantcore.core.models import (
     Count,
     DataProvenance,
@@ -74,6 +74,15 @@ class StorageFilter(DomainModel):
         if self.start is not None and self.end is not None and self.start >= self.end:
             raise ValueError("start должен быть раньше end")
         return self
+
+
+class BarFilter(StorageFilter):
+    instrument_variant_id: Id | None = None
+    timeframe: Resolution | None = None
+    quote_currency: Id | None = None
+    price_semantics: PriceSemantics | None = None
+    price_metric: Id | None = None
+    aggregation_method: Id | None = None
 
 
 class StoredSnapshot(DomainModel):

@@ -2,6 +2,9 @@
 
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
+from hashlib import sha256
+from json import dumps, loads
+from pathlib import Path
 
 import ccxt
 import duckdb
@@ -10,6 +13,7 @@ from pydantic import ValidationError
 
 from quantcore.adapters.base import (
     MarketBarRequest,
+    MarketBarResult,
     MarketDataAdapter,
     MarketRequest,
     SnapshotRequest,
@@ -21,17 +25,29 @@ from quantcore.adapters.synthetic import SyntheticAdapter
 from quantcore.collector.collector import Collector
 from quantcore.collector.errors import ErrorCategory
 from quantcore.collector.models import CollectionMode, CollectionRequest, CollectionStatus
-from quantcore.core.bars import MarketBar
-from quantcore.core.enums import DataPermission, Resolution, SnapshotStatus, SourceType
+from quantcore.core.bars import BarInput, MarketBar, PriceSemantics, StandardPriceMetric
+from quantcore.core.enums import (
+    Completeness,
+    DataPermission,
+    InstrumentType,
+    Resolution,
+    SnapshotStatus,
+    SourceType,
+)
 from quantcore.core.errors import SchemaMismatchError
+from quantcore.core.models import Instrument, InstrumentVariant
+from quantcore.storage import bar_migration
 from quantcore.storage.base import (
+    BarFilter,
     SaveStatus,
+    StorageConflictError,
     StorageError,
     StorageFilter,
     StoragePolicyError,
     StoragePrecisionError,
 )
 from quantcore.storage.duckdb import DuckDBStorage
+from quantcore.storage.schema import SCHEMA_VERSION
 
 OPEN = datetime(2026, 12, 15, 12, tzinfo=UTC)
 HOUR = timedelta(hours=1)
@@ -370,7 +386,7 @@ def test_mixed_markets_versions_migration_and_parquet(tmp_path, market):
             [OPEN, str(export)],
         ).fetchone() == (Decimal(PRICE), Decimal("1e-18"), 3, True)
     with duckdb.connect(str(path), read_only=True) as db:
-        assert db.execute("SELECT version FROM schema_metadata").fetchone() == (2,)
+        assert db.execute("SELECT version FROM schema_metadata").fetchone() == (SCHEMA_VERSION,)
         assert db.execute("SELECT count(*) FROM market_bars").fetchone() == (3,)
 
 
@@ -445,3 +461,442 @@ def test_daily_bars_are_separate_series(tmp_path, market):
     assert daily.timeframe == Resolution.DAILY and not daily.is_closed
     assert hourly.open_time == daily.open_time
     assert hourly.revision == daily.revision == 1
+
+
+def synthetic_series(feed, symbol, **updates):
+    result = feed.fetch_bars(request(feed))
+    base, quote = symbol.split("/")
+    item = Instrument(
+        instrument_id=f"synthetic:{symbol}",
+        instrument_type=InstrumentType.SPOT_PAIR if base != "ITEM" else InstrumentType.GAME_ITEM,
+        namespace="synthetic",
+        instrument_key=symbol,
+        unit_of_measure=base,
+        symbol=symbol,
+        base_asset=base,
+        quote_asset=quote,
+    )
+    variant_id = updates.get("instrument_variant_id")
+    variants = (
+        (
+            InstrumentVariant(
+                instrument_variant_id=variant_id,
+                instrument_id=item.instrument_id,
+                variant_namespace=item.namespace,
+                variant_key=variant_id,
+            ),
+        )
+        if variant_id
+        else ()
+    )
+    catalog = result.catalog.model_copy(
+        update={"instruments": (item,), "variants": variants, "mappings": ()}
+    )
+    bar = MarketBar.model_validate(
+        {
+            **dict(result.observations[0]),
+            "instrument_id": item.instrument_id,
+            "quote_currency": quote,
+            "volume_unit": item.unit_of_measure,
+            **updates,
+        }
+    )
+    return MarketBarResult.model_validate(
+        {**dict(result), "symbol": symbol, "catalog": catalog, "observations": (bar,)}
+    )
+
+
+def test_independent_price_series_and_exact_parquet(tmp_path, market):
+    crypto, _, times = market
+    feed = SyntheticBars(crypto)
+    times[0] = OPEN + HOUR
+    trade = synthetic_series(feed, "BTC/USD", volume=Decimal("1e-18"))
+    zero = synthetic_series(feed, "ETH/EUR", volume=Decimal(0))
+    offer = {
+        "price_semantics": PriceSemantics.OFFER_BASED,
+        "volume": None,
+        "volume_unit": None,
+        "aggregation_method": "observed_ohlc",
+        "aggregation_version": "1",
+    }
+    minimum = synthetic_series(
+        feed,
+        "ITEM/COPPER",
+        **offer,
+        price_metric=StandardPriceMetric.MINIMUM_OFFER,
+        coverage=Decimal("0.5"),
+        completeness=Completeness.PARTIAL,
+        observation_count=3,
+    )
+    median = synthetic_series(
+        feed, "ITEM/COPPER", **offer, price_metric=StandardPriceMetric.MEDIAN_OFFER
+    )
+    one = synthetic_series(
+        feed,
+        "ITEM/COPPER",
+        **offer,
+        price_metric="auction.custom-price",
+        instrument_variant_id="item:variant-a",
+        observation_count=1,
+        open="25",
+        high="25",
+        low="25",
+        close="25",
+    )
+    calculated = synthetic_series(
+        feed,
+        "ITEM/COPPER",
+        **{**offer, "aggregation_method": "provider_ohlc"},
+        price_metric=StandardPriceMetric.MINIMUM_OFFER,
+    )
+    item_trade = synthetic_series(
+        feed,
+        "ITEM/COPPER",
+        price_metric="auction.custom-price",
+        instrument_variant_id="item:variant-a",
+        aggregation_method="observed_ohlc",
+        aggregation_version="1",
+    )
+    spec = BarFilter(
+        price_metric=StandardPriceMetric.MINIMUM_OFFER, aggregation_method="observed_ohlc"
+    )
+    export = tmp_path / "series.parquet"
+    with DuckDBStorage(tmp_path / "series.db", clock=lambda: times[0]) as storage:
+        for result in (trade, zero, minimum, median, one, calculated, item_trade):
+            assert storage.save_bars(result).observations_written == 1
+        assert storage.save_bars(minimum).status == SaveStatus.DUPLICATE
+        before = times[0]
+        times[0] += timedelta(seconds=1)
+        revised = synthetic_series(
+            feed,
+            "ITEM/COPPER",
+            **{**offer, "aggregation_version": "2"},
+            price_metric=StandardPriceMetric.MINIMUM_OFFER,
+            coverage=Decimal("0.75"),
+            completeness=Completeness.PARTIAL,
+            observation_count=4,
+        )
+        assert storage.save_bars(revised).new_revisions == 1
+        rows = storage.read_bars()
+        assert len(rows) == 7 and all(bar.is_closed for bar in rows)
+        (old,) = storage.read_bars(BarFilter(**spec.model_dump(exclude={"as_of"}), as_of=before))
+        (current,) = storage.read_bars(spec)
+        assert old.coverage == Decimal("0.5") and old.revision == 1
+        assert current.coverage == Decimal("0.75") and current.revision == 2
+        variants = storage.read_bars(BarFilter(instrument_variant_id="item:variant-a"))
+        assert {bar.price_semantics for bar in variants} == {
+            PriceSemantics.OFFER_BASED,
+            PriceSemantics.TRADE_BASED,
+        }
+        (offer_variant,) = (
+            bar for bar in variants if bar.price_semantics == PriceSemantics.OFFER_BASED
+        )
+        assert offer_variant.low == offer_variant.high == Decimal(25)
+        assert storage.export_bars_parquet(export) == 7
+    with duckdb.connect() as verify:
+        assert verify.execute(
+            """
+            SELECT volume, volume_unit, open, observation_count, completeness
+            FROM read_parquet(?) WHERE quote_currency = 'USD'
+            """,
+            [str(export)],
+        ).fetchone() == (Decimal("1e-18"), "BTC", Decimal(PRICE), None, "UNKNOWN")
+        assert verify.execute(
+            "SELECT count(*) FILTER (WHERE volume IS NULL), count(*) FILTER (WHERE volume = 0), "
+            "count(DISTINCT bar_id) FROM read_parquet(?)",
+            [str(export)],
+        ).fetchone() == (4, 1, 7)
+        assert verify.execute(
+            "SELECT coverage, completeness FROM read_parquet(?) WHERE revision = 2", [str(export)]
+        ).fetchone() == (Decimal("0.75"), "PARTIAL")
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"observation_count": 1},
+        {"observation_count": 0},
+        {"coverage": "1.1"},
+        {"price_metric": StandardPriceMetric.MINIMUM_OFFER},
+        {"volume_unit": None},
+        {"open_time": OPEN + timedelta(seconds=1)},
+        {"available_at": OPEN},
+        {"close_time": datetime(2026, 12, 15, 13)},
+        {"aggregation_version": "1"},
+    ],
+)
+def test_inconsistent_bar_metadata_rejected(market, updates):
+    crypto, _, _ = market
+    bar = crypto.fetch_bars(request(crypto)).observations[0]
+    with pytest.raises(ValidationError):
+        MarketBar.model_validate({**dict(bar), **updates})
+
+
+def test_adapter_result_rejects_mixed_price_series(market):
+    crypto, _, _ = market
+    feed = SyntheticBars(crypto)
+    result = synthetic_series(feed, "BTC/USD")
+    bar = result.observations[0]
+    other = bar.model_copy(
+        update={
+            "open_time": bar.open_time - HOUR,
+            "close_time": bar.close_time - HOUR,
+            "price_metric": "venue.other-execution-metric",
+        }
+    )
+    with pytest.raises(ValidationError):
+        MarketBarResult.model_validate({**dict(result), "observations": (bar, other)})
+
+
+def test_derived_bar_inherits_input_permissions_and_expiry(monkeypatch, tmp_path, market):
+    crypto, _, times = market
+    feed = SyntheticBars(crypto)
+    original = feed.fetch_bars(request(feed))
+    feed.policy = feed.policy.model_copy(update={"derived_data_allowed": DataPermission.ALLOWED})
+    upstream = original.usage_policy.model_copy(
+        update={
+            "usage_policy_id": "permitted-input",
+            "derived_data_allowed": DataPermission.ALLOWED,
+            "export_allowed": DataPermission.PROHIBITED,
+        }
+    )
+    origin = original.provenance.model_copy(update={"usage_policy_id": upstream.usage_policy_id})
+    input_ref = BarInput(
+        observation_id="observed-price-1",
+        revision=2,
+        provenance=origin,
+        available_at=origin.received_at,
+        usage_policy=upstream,
+    )
+
+    def derived(item):
+        return synthetic_series(
+            feed,
+            "ITEM/COPPER",
+            price_semantics=PriceSemantics.OFFER_BASED,
+            price_metric=StandardPriceMetric.MINIMUM_OFFER,
+            volume=None,
+            volume_unit=None,
+            aggregation_method="observed_ohlc",
+            aggregation_version="1",
+            inputs=(item,),
+        )
+
+    def with_policy(key, **updates):
+        policy = upstream.model_copy(update={"usage_policy_id": key, **updates})
+        return input_ref.model_copy(
+            update={
+                "usage_policy": policy,
+                "provenance": origin.model_copy(update={"usage_policy_id": key}),
+            }
+        )
+
+    allowed = derived(with_policy("exportable-input", export_allowed=DataPermission.ALLOWED))
+    restricted = derived(input_ref)
+    denied = derived(with_policy("unknown-derivation", derived_data_allowed=DataPermission.UNKNOWN))
+    limited = derived(with_policy("bounded-input", allowed_retention_period=HOUR))
+    path = tmp_path / "export.parquet"
+    with DuckDBStorage(tmp_path / "derived.db", clock=lambda: times[0]) as storage:
+        assert storage.save_bars(allowed).observations_written == 1
+        assert storage.export_bars_parquet(path) == 1
+        with duckdb.connect() as verify:
+            policies, lineage = verify.execute(
+                "SELECT applicable_policies, inputs FROM read_parquet(?)", [str(path)]
+            ).fetchone()
+        assert {policy["usage_policy_id"] for policy in loads(policies)} == {
+            feed.policy.usage_policy_id,
+            "exportable-input",
+        }
+        assert loads(lineage)[0]["observation_id"] == input_ref.observation_id
+        for rejected in (denied, limited):
+            with pytest.raises(StoragePolicyError):
+                storage.save_bars(rejected)
+
+        def fetch_denied(spec):
+            provenance = denied.provenance.model_copy(update={"run_id": spec.run_id})
+            bar = denied.observations[0].model_copy(update={"provenance": provenance})
+            return denied.model_copy(update={"observations": (bar,), "provenance": provenance})
+
+        monkeypatch.setattr(feed, "fetch_bars", fetch_denied)
+        runner = Collector(feed, storage=storage, clock=lambda: times[0])
+        for mode in (CollectionMode.DRY_RUN, CollectionMode.PERSIST):
+            rejected = runner.collect(
+                CollectionRequest(bar_request=request(feed, symbol="ITEM/COPPER"), mode=mode)
+            )
+            assert rejected.status == CollectionStatus.POLICY_BLOCKED
+        assert storage.save_bars(restricted).new_revisions == 1
+        (bar,) = storage.read_bars()
+        assert bar.inputs == (input_ref,)
+        with pytest.raises(StoragePolicyError):
+            storage.export_bars_parquet(tmp_path / "blocked.parquet")
+        assert not (tmp_path / "blocked.parquet").exists()
+        future_input = input_ref.model_copy(update={"available_at": times[0] + HOUR})
+        with pytest.raises(ValidationError):
+            derived(future_input)
+
+
+def v2_hash(value, *, encode_dates=False):
+    default = str if encode_dates else None
+    return sha256(
+        dumps(value, ensure_ascii=False, sort_keys=True, default=default).encode()
+    ).hexdigest()
+
+
+def make_legacy_bars(path, results):
+    """Project the TEST-012 fixture into its original schema and delivery identities."""
+    ddl = (Path(__file__).parents[1] / "fixtures" / "market_bars_v2.sql").read_text()
+    with duckdb.connect(str(path)) as db:
+        db.execute("""
+            CREATE TEMP TABLE bars_v3 AS FROM market_bars;
+            CREATE TEMP TABLE deliveries_v3 AS FROM bar_deliveries;
+            DROP TABLE bar_deliveries;
+            DROP TABLE market_bars;
+        """)
+        db.execute(ddl)
+        for result in results:
+            bar = result.observations[0]
+            m = result.market
+            response = result.response
+            legacy_id = v2_hash(
+                (
+                    bar.source_id,
+                    m.source_market_namespace,
+                    m.source_region,
+                    m.source_market_id,
+                    bar.instrument_id,
+                    bar.timeframe,
+                    bar.open_time,
+                ),
+                encode_dates=True,
+            )
+            link = db.execute(
+                "SELECT bar_id, revision FROM deliveries_v3 "
+                "WHERE source_id = ? AND response_id = ?",
+                [bar.source_id, response.response_id],
+            ).fetchone()
+            version_fingerprint = db.execute(
+                "SELECT content_fingerprint FROM bars_v3 WHERE bar_id = ? AND revision = ?", link
+            ).fetchone()[0]
+            delivery = v2_hash(
+                (
+                    "MARKET_BAR",
+                    [(legacy_id, version_fingerprint, bar.available_at.isoformat())],
+                    result.model_dump(
+                        mode="json", exclude={"observations", "response", "provenance"}
+                    ),
+                    response.model_dump_json(
+                        exclude={"raw_body", "raw_reference", "raw_checksum", "bronze_archive_id"}
+                    ),
+                    result.provenance.model_dump_json(exclude={"raw_checksum"}),
+                )
+            )
+            db.execute(
+                """
+                INSERT INTO market_bars
+                SELECT ? AS bar_id, revision, source_id, market_segment_id,
+                       source_market_mapping_id, instrument_id, timeframe,
+                       open_time, close_time, open, high, low, close,
+                       volume, quote_currency, volume_unit, is_closed, first_response_id,
+                       available_at, content_fingerprint
+                FROM bars_v3 WHERE bar_id = ? AND revision = ?
+                ON CONFLICT DO NOTHING
+            """,
+                [legacy_id, *link],
+            )
+            db.execute(
+                "INSERT INTO bar_deliveries VALUES (?, ?, ?, ?)",
+                [bar.source_id, response.response_id, legacy_id, link[1]],
+            )
+            db.execute(
+                "UPDATE source_responses SET delivery_fingerprint = ? "
+                "WHERE source_id = ? AND response_id = ?",
+                [delivery, bar.source_id, response.response_id],
+            )
+        db.execute("UPDATE schema_metadata SET version = 2")
+        return db.execute(
+            "SELECT bar_id, revision, source_id, available_at FROM market_bars ORDER BY 1, 2"
+        ).fetchall()
+
+
+def test_v2_migration_rollback_replay_and_new_revision(monkeypatch, tmp_path, market):
+    crypto, exchange, times = market
+    # Explicit fixture rights apply only to the injected synthetic exchange.
+    crypto.usage_policy = crypto.usage_policy.model_copy(
+        update={
+            "usage_policy_id": "kraken-migration-test-only",
+            "normalized_storage_allowed": DataPermission.ALLOWED,
+            "historical_archive_allowed": DataPermission.ALLOWED,
+            "export_allowed": DataPermission.ALLOWED,
+        }
+    )
+    path = tmp_path / "v2.duckdb"
+    before = times[0]
+    auction = SyntheticAdapter(observed_at=OPEN)
+    unknown_feed = SyntheticBars(crypto)
+    with DuckDBStorage(path, clock=lambda: times[0]) as storage:
+        storage.save_snapshot(
+            auction.fetch_snapshot(SnapshotRequest(market=auction.market_mapping))
+        )
+        first = crypto.fetch_bars(request(crypto))
+        unknown = unknown_feed.fetch_bars(request(unknown_feed))
+        storage.save_bars(first)
+        storage.save_bars(unknown)
+        times[0] += HOUR
+        closed = crypto.fetch_bars(request(crypto))
+        storage.save_bars(closed)
+        observations = storage.read_observations()
+    old_rows = make_legacy_bars(path, [first, unknown, closed])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bar_migration, "BARS_DDL", "CREATE TABLE invalid (broken TYPE_NOT_FOUND)")
+        with pytest.raises(StorageError):
+            DuckDBStorage(path, clock=lambda: times[0]).initialize()
+    with duckdb.connect(str(path), read_only=True) as db:
+        assert db.execute("SELECT version FROM schema_metadata").fetchone() == (2,)
+        assert db.execute("SELECT count(*) FROM bar_deliveries").fetchone() == (3,)
+
+    with DuckDBStorage(path, clock=lambda: times[0]) as storage:
+        (historical,) = storage.read_bars(
+            StorageFilter(source_id=crypto.source.source_id, as_of=before)
+        )
+        assert historical.open == Decimal(PRICE) and historical.volume == Decimal("1e-18")
+        assert historical.provenance == first.provenance
+        assert historical.price_semantics == PriceSemantics.TRADE_BASED
+        assert (
+            historical.observation_count
+            is historical.coverage
+            is historical.aggregation_method
+            is None
+        )
+        assert historical.completeness == Completeness.UNKNOWN
+        (unclassified,) = storage.read_bars(StorageFilter(source_id=unknown_feed.source.source_id))
+        assert unclassified.price_semantics is unclassified.price_metric is None
+        assert storage.read_observations() == observations
+        assert storage.save_bars(first).status == SaveStatus.DUPLICATE
+        with pytest.raises(StorageConflictError):
+            storage.save_bars(unknown)
+        assert storage.save_bars(crypto.fetch_bars(request(crypto))).status == SaveStatus.DUPLICATE
+        times[0] += timedelta(seconds=1)
+        exchange.rows = [row(close="1300")]
+        assert storage.save_bars(crypto.fetch_bars(request(crypto))).new_revisions == 1
+        export = tmp_path / "migrated.parquet"
+        assert storage.export_bars_parquet(export) == 2
+        with duckdb.connect() as verify:
+            assert verify.execute(
+                "SELECT policy_id FROM read_parquet(?) WHERE source_id = ?",
+                [str(export), crypto.source.source_id],
+            ).fetchone() == (crypto.usage_policy.usage_policy_id,)
+
+    with DuckDBStorage(path, clock=lambda: times[0]) as storage:
+        assert (
+            storage.read_bars(BarFilter(price_semantics=PriceSemantics.TRADE_BASED))[0].revision
+            == 3
+        )
+    with duckdb.connect(str(path), read_only=True) as db:
+        assert (
+            db.execute(
+                "SELECT bar_id, revision, source_id, available_at FROM market_bars "
+                "WHERE revision <= 2 ORDER BY 1, 2"
+            ).fetchall()
+            == old_rows
+        )

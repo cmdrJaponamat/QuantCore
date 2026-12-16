@@ -25,6 +25,7 @@ from quantcore.core.models import (
     SourceMarketMapping,
     SourceResponse,
 )
+from quantcore.storage.bar_migration import migrate_bars_v2
 from quantcore.storage.bars import (
     BAR_SELECTION,
     bar_query,
@@ -42,7 +43,13 @@ from quantcore.storage.base import (
     StorageStats,
     StoredSnapshot,
 )
-from quantcore.storage.policy import ConditionEvidence, StoragePermission, authorize, earliest
+from quantcore.storage.policy import (
+    ConditionEvidence,
+    StoragePermission,
+    authorize,
+    authorize_derivation,
+    earliest,
+)
 from quantcore.storage.schema import (
     BARS_DDL,
     DDL,
@@ -135,6 +142,9 @@ class DuckDBStorage:
                         )
                     elif row[0] == 1:
                         self._db.execute(BARS_DDL)
+                        self._db.execute("UPDATE schema_metadata SET version = ?", [SCHEMA_VERSION])
+                    elif row[0] == 2:
+                        migrate_bars_v2(self._db)
                         self._db.execute("UPDATE schema_metadata SET version = ?", [SCHEMA_VERSION])
                     elif row[0] != SCHEMA_VERSION:
                         raise StorageError("Версия физической схемы DuckDB не поддерживается.")
@@ -725,27 +735,36 @@ class DuckDBStorage:
                 now=now,
                 evidence=evidence,
             )
-            if expiry is not None:
+            input_expiry = authorize_derivation(
+                result.observations,
+                result.usage_policy,
+                permissions,
+                received_at=response.received_at,
+                now=now,
+                evidence=evidence,
+            )
+            if expiry is not None or input_expiry is not None:
                 raise StoragePolicyError("Хранение свечей с TTL требует автоматического удаления.")
             prepared = prepare_bars(result)
             response_json = response.model_dump_json(
                 exclude={"raw_body", "raw_reference", "raw_checksum"}
             )
             provenance_json = result.provenance.model_dump_json(exclude={"raw_checksum"})
+            delivery_metadata = (
+                result.model_dump(mode="json", exclude={"observations", "response", "provenance"}),
+                response.model_dump_json(
+                    exclude={"raw_body", "raw_reference", "raw_checksum", "bronze_archive_id"}
+                ),
+                provenance_json,
+            )
             fingerprint = _digest(
                 (
                     "MARKET_BAR",
                     [
-                        (key, content, bar.available_at.isoformat())
-                        for bar, key, content, _ in prepared
+                        (row.identity, row.fingerprint, row.bar.available_at.isoformat())
+                        for row in prepared
                     ],
-                    result.model_dump(
-                        mode="json", exclude={"observations", "response", "provenance"}
-                    ),
-                    response.model_dump_json(
-                        exclude={"raw_body", "raw_reference", "raw_checksum", "bronze_archive_id"}
-                    ),
-                    provenance_json,
+                    *delivery_metadata,
                 )
             )
             try:
@@ -759,7 +778,35 @@ class DuckDBStorage:
                         [result.market.source_id, response.response_id],
                     ).fetchone()
                     if previous is not None:
-                        if previous[0] != fingerprint or (
+                        matches = previous[0] == fingerprint
+                        if not matches and all(row.legacy_id is not None for row in prepared):
+                            legacy_fingerprint = _digest(
+                                (
+                                    "MARKET_BAR",
+                                    [
+                                        (
+                                            row.legacy_id,
+                                            row.fingerprint,
+                                            row.bar.available_at.isoformat(),
+                                        )
+                                        for row in prepared
+                                    ],
+                                    *delivery_metadata,
+                                )
+                            )
+                            if previous[0] == legacy_fingerprint:
+                                identities = self._db.execute(
+                                    """
+                                    SELECT b.identity_key FROM bar_deliveries d
+                                    JOIN market_bars b USING (bar_id, revision)
+                                    WHERE d.source_id = ? AND d.response_id = ?
+                                    """,
+                                    [result.market.source_id, response.response_id],
+                                ).fetchall()
+                                matches = {identity for (identity,) in identities} == {
+                                    row.identity for row in prepared
+                                }
+                        if not matches or (
                             previous[1]
                             and response.bronze_archive_id
                             and previous[1] != response.bronze_archive_id
@@ -779,6 +826,9 @@ class DuckDBStorage:
                             rejected=response.records_rejected or 0,
                         )
                     self._ensure_policy(result.usage_policy)
+                    for bar in result.observations:
+                        for item in bar.inputs:
+                            self._ensure_policy(item.usage_policy)
                     self._insert_delivery(
                         result,
                         _market_key(result.market),
@@ -813,29 +863,40 @@ class DuckDBStorage:
                 return 0
             cte += """
                 , applied AS (
-                    SELECT v.bar_id, v.revision, p.policy_json, r.received_at
+                    SELECT v.bar_id, v.revision, p.policy_json, r.received_at,
+                           json_array_length(v.inputs) > 0 AS derived
                     FROM visible v JOIN bar_deliveries d USING (bar_id, revision)
                     JOIN source_responses r
                       ON r.source_id = d.source_id AND r.response_id = d.response_id
                     JOIN data_usage_policies p
                       ON p.source_id = r.source_id AND p.policy_id = r.policy_id
+                    UNION ALL
+                    SELECT v.bar_id, v.revision,
+                           json_extract(i.value, '$.usage_policy'),
+                           CAST(json_extract_string(i.value, '$.provenance.received_at')
+                               AS TIMESTAMPTZ), TRUE
+                    FROM visible v, json_each(v.inputs) i
                 )
             """
             policies = self._db.execute(
-                f"{cte} SELECT policy_json, min(received_at) FROM applied GROUP BY policy_json",
+                f"{cte} SELECT policy_json, min(received_at), bool_or(derived) "
+                "FROM applied GROUP BY policy_json",
                 params,
             ).fetchall()
             deadline = None
-            for body, received in policies:
+            for body, received, derived in policies:
+                permissions = (
+                    StoragePermission.NORMALIZED,
+                    StoragePermission.ARCHIVE,
+                    StoragePermission.EXPORT,
+                )
+                if derived:
+                    permissions += (StoragePermission.DERIVED,)
                 deadline = earliest(
                     deadline,
                     authorize(
                         DataUsagePolicy.model_validate_json(body),
-                        (
-                            StoragePermission.NORMALIZED,
-                            StoragePermission.ARCHIVE,
-                            StoragePermission.EXPORT,
-                        ),
+                        permissions,
                         received_at=received,
                         now=now,
                         evidence=evidence,
