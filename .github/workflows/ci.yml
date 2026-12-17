@@ -37,14 +37,14 @@ jobs:
       - name: Install locked environment
         run: |
           uv python install
-          uv sync --locked --extra personal
+          uv sync --locked --extra personal --extra server
       - name: Run offline tests
         env:
           QUANTCORE_REQUIRE_POSTGRES_TESTS: "1"
           QUANTCORE_TEST_POSTGRES_ADMIN_DSN: >-
             host=127.0.0.1 port=${{ job.services.postgres.ports[5432] }}
             dbname=postgres user=postgres password=local-ci-only
-        run: uv run --offline --locked --extra personal pytest
+        run: uv run --offline --locked --extra personal --extra server pytest
       - name: Check style and formatting
         run: |
           uv run --offline --locked ruff check .

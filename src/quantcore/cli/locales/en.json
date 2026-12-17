@@ -214,5 +214,22 @@
   "field.outcome": "Outcome",
   "field.next_attempt_at": "Next attempt",
   "field.attribution": "Attribution",
-  "field.code": "Code"
+  "field.code": "Code",
+  "api.error.INVALID_SESSION": "A valid session is required.",
+  "api.error.ACCESS_DENIED": "Access is denied.",
+  "api.error.INVALID_REQUEST": "The request is invalid.",
+  "api.error.RESOURCE_ID_MISMATCH": "The resource identifiers differ.",
+  "api.error.NOT_FOUND": "The resource was not found.",
+  "api.error.PERSONAL_REVISION_CONFLICT": "The record version has changed.",
+  "api.error.PERSONAL_IDEMPOTENCY_CONFLICT": "The operation identifier has already been used.",
+  "api.error.PERSONAL_CONSTRAINT_VIOLATION": "The record does not satisfy the required constraints.",
+  "api.error.PAYLOAD_TOO_LARGE": "The request is too large.",
+  "api.error.REQUEST_TIMEOUT": "The request body timed out.",
+  "api.error.RATE_LIMITED": "Too many requests.",
+  "api.error.BUSY": "The server is busy.",
+  "api.error.DEPENDENCY_UNAVAILABLE": "A required service is temporarily unavailable.",
+  "api.error.DATA_UNAVAILABLE": "Market data is currently unavailable.",
+  "api.error.STALE_GENERATION": "The market projection has changed. Request its first page.",
+  "api.error.INTERNAL_ERROR": "The request could not be completed.",
+  "api.error.UNVERIFIED_EVENT_EVIDENCE": "This route accepts manual or unknown event evidence."
 }

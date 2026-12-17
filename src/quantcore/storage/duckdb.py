@@ -900,8 +900,14 @@ class DuckDBStorage:
         with self._lock:
             return self._select_snapshots(selection or StorageFilter())
 
-    def _select_offers(self, selection: StorageFilter) -> tuple[str, str, list]:
-        cte, params = self._visible(selection)
+    def _select_offers(
+        self,
+        selection: StorageFilter,
+        *,
+        snapshot_id: str | None = None,
+        revision: int | None = None,
+    ) -> tuple[str, str, list]:
+        cte, params = self._visible(selection, snapshot_id=snapshot_id, revision=revision)
         where = ""
         if selection.instrument_id is not None:
             where = "WHERE o.instrument_id = ?"
@@ -913,10 +919,19 @@ class DuckDBStorage:
         return cte, source, params
 
     def read_observations(
-        self, selection: StorageFilter | None = None
+        self,
+        selection: StorageFilter | None = None,
+        *,
+        snapshot_id: str | None = None,
+        revision: int | None = None,
+        limit: int | None = None,
     ) -> tuple[MarketOfferSnapshot, ...]:
+        if limit is not None and (type(limit) is not int or limit < 1):
+            raise ValueError("INVALID_OFFER_READ_LIMIT")
         with self._lock:
-            cte, source, params = self._select_offers(selection or StorageFilter())
+            cte, source, params = self._select_offers(
+                selection or StorageFilter(), snapshot_id=snapshot_id, revision=revision
+            )
             rows = self._db.execute(
                 f"""
                 {cte}

@@ -20,6 +20,15 @@ uv run python -m quantcore
 
 Для серверного контура используется `uv sync --locked --extra personal`. Изолированный запуск, миграция, роли и интеграционные тесты описаны в [TASK-019](docs/tasks/TASK-019.md).
 
+## Central API
+
+```bash
+uv sync --locked --extra server
+uv run --extra server quantcore-api
+```
+
+Для запуска нужен runtime DSN одноразовой PostgreSQL из `QUANTCORE_PERSONAL_POSTGRES__DSN`. Сервер разработки слушает только loopback. `GET /api/v1/health` и `GET /api/v1/readiness` доступны для локальной диагностики. Личные запросы используют тестовую сессию из доверенной фикстуры. `quantcore-api --openapi` выводит контракт без открытия соединения. [Параметры и маршруты](docs/data/CENTRAL_API_V1.md)
+
 ## Конфигурация
 
 Размер распакованного Bronze-конверта ограничен настройкой `QUANTCORE_RAW_MAX_UNCOMPRESSED_BYTES`. Значение по умолчанию — 67 108 864 байта. [Контракт архивов и результаты ревью](docs/PHASE_1_INDEPENDENT_REVIEW.md)

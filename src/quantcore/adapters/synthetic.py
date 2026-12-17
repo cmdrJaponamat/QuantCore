@@ -88,6 +88,7 @@ class SyntheticAdapter(MarketDataAdapter):
         observed_at: datetime = _DEFAULT_TIME,
         requested_at: datetime | None = None,
         received_at: datetime | None = None,
+        share_offers: bool = False,
     ) -> None:
         self._scenario = scenario
         self._observed_at = _INSTANT.validate_python(observed_at)
@@ -136,7 +137,7 @@ class SyntheticAdapter(MarketDataAdapter):
             evidence_reference="SYNTHETIC",
         )
         self.usage_policy = DataUsagePolicy(
-            usage_policy_id="synthetic-policy-1",
+            usage_policy_id="synthetic-policy-share-1" if share_offers else "synthetic-policy-1",
             source_id=_SOURCE_ID,
             dataset_scope="demo-auction",
             policy_version="1",
@@ -151,6 +152,9 @@ class SyntheticAdapter(MarketDataAdapter):
             statistical_analysis_allowed=DataPermission.ALLOWED,
             ml_training_allowed=DataPermission.ALLOWED,
             export_allowed=DataPermission.ALLOWED,
+            redistribution_allowed=DataPermission.ALLOWED
+            if share_offers
+            else DataPermission.UNKNOWN,
             attribution_required=False,
         )
 

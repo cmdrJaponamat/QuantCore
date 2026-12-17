@@ -1,6 +1,6 @@
 # TASK-016 — Configuration Audit & Alignment
 
-**Статус — REVIEW.** Владелец принял TASK-019. [Дорожная карта](../ROADMAP.md#task-016) · [ADR-016A](../decisions/ADR-016A-configuration-alignment.md)
+**Статус — DONE.** Владелец принял TASK-019. [Дорожная карта](../ROADMAP.md#task-016) · [ADR-016A](../decisions/ADR-016A-configuration-alignment.md)
 
 | Наблюдение | Результат |
 | --- | --- |

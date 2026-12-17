@@ -17,6 +17,7 @@ class StoragePermission(StrEnum):
     NORMALIZED = "normalized_storage_allowed"
     ARCHIVE = "historical_archive_allowed"
     EXPORT = "export_allowed"
+    REDISTRIBUTE = "redistribution_allowed"
 
 
 class ConditionEvidence(DomainModel):

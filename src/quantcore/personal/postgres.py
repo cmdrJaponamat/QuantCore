@@ -82,6 +82,7 @@ class PostgresPersonalStore:
         *,
         max_connections: int | None = None,
         connection_timeout: float | None = None,
+        statement_timeout_ms: int | None = None,
     ) -> None:
         if isinstance(dsn, PersonalPostgresSettings):
             if max_connections is not None or connection_timeout is not None:
@@ -97,6 +98,11 @@ class PostgresPersonalStore:
                 if value is not None
             }
             config = PersonalPostgresSettings(dsn=dsn, **overrides)
+        if statement_timeout_ms is not None and (
+            type(statement_timeout_ms) is not int or not 1 <= statement_timeout_ms <= 60000
+        ):
+            raise ValueError("INVALID_PERSONAL_STATEMENT_TIMEOUT")
+        self._statement_timeout_ms = statement_timeout_ms
         conninfo = config.dsn.get_secret_value()
         try:
             conninfo_to_dict(conninfo)
@@ -122,6 +128,29 @@ class PostgresPersonalStore:
     def __exit__(self, *_: object) -> None:
         self.close()
 
+    @staticmethod
+    def _runtime_role(conn: psycopg.Connection[DictRow]) -> bool:
+        role = conn.execute("""
+                    SELECT NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)
+                        AND pg_has_role(current_user, 'quantcore_personal_runtime', 'USAGE')
+                        AND NOT pg_has_role(current_user, 'quantcore_personal_owner', 'MEMBER')
+                        AND current_user = session_user AS safe
+                    FROM pg_catalog.pg_roles WHERE rolname = current_user
+                """).fetchone()
+        return role is not None and role["safe"]
+
+    def ready(self) -> bool:
+        try:
+            with self._pool.connection() as conn:
+                return (
+                    self._runtime_role(conn)
+                    and conn.execute(
+                        "SELECT to_regclass('personal.users') IS NOT NULL AS installed"
+                    ).fetchone()["installed"]
+                )
+        except (psycopg.Error, PoolTimeout):
+            return False
+
     @contextmanager
     def transaction(self, actor: TrustedTenantContext) -> Iterator["PostgresPersonalRepository"]:
         if not isinstance(actor, TrustedTenantContext):
@@ -131,15 +160,14 @@ class PostgresPersonalStore:
             with self._pool.connection() as conn, conn.transaction():
                 conn.execute("SET LOCAL search_path = pg_catalog")
                 conn.execute("SET LOCAL row_security = on")
-                role = conn.execute("""
-                    SELECT NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)
-                        AND pg_has_role(current_user, 'quantcore_personal_runtime', 'USAGE')
-                        AND NOT pg_has_role(current_user, 'quantcore_personal_owner', 'MEMBER')
-                        AND current_user = session_user AS safe
-                    FROM pg_catalog.pg_roles WHERE rolname = current_user
-                """).fetchone()
-                if role is None or not role["safe"]:
+                if not self._runtime_role(conn):
                     raise AccessDenied()
+                if self._statement_timeout_ms is not None:
+                    conn.execute(
+                        "SELECT set_config('statement_timeout', %s, true), "
+                        "set_config('lock_timeout', %s, true)",
+                        (str(self._statement_timeout_ms), str(self._statement_timeout_ms)),
+                    )
                 conn.execute("SET LOCAL TIME ZONE 'UTC'")
                 conn.execute(
                     "SELECT set_config('quantcore.tenant_id', %s, true)",

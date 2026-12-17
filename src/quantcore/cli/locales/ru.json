@@ -214,5 +214,22 @@
   "field.outcome": "Итог",
   "field.next_attempt_at": "Следующая попытка",
   "field.attribution": "Атрибуция",
-  "field.code": "Код"
+  "field.code": "Код",
+  "api.error.INVALID_SESSION": "Требуется действующая сессия.",
+  "api.error.ACCESS_DENIED": "Доступ запрещён.",
+  "api.error.INVALID_REQUEST": "Некорректный запрос.",
+  "api.error.RESOURCE_ID_MISMATCH": "Идентификаторы ресурса различаются.",
+  "api.error.NOT_FOUND": "Ресурс не найден.",
+  "api.error.PERSONAL_REVISION_CONFLICT": "Версия записи изменилась.",
+  "api.error.PERSONAL_IDEMPOTENCY_CONFLICT": "Идентификатор операции уже использован.",
+  "api.error.PERSONAL_CONSTRAINT_VIOLATION": "Запись нарушает ограничения.",
+  "api.error.PAYLOAD_TOO_LARGE": "Тело запроса слишком большое.",
+  "api.error.REQUEST_TIMEOUT": "Истекло время приёма тела запроса.",
+  "api.error.RATE_LIMITED": "Слишком много запросов.",
+  "api.error.BUSY": "Сервер занят.",
+  "api.error.DEPENDENCY_UNAVAILABLE": "Требуемый сервис временно недоступен.",
+  "api.error.DATA_UNAVAILABLE": "Рыночные данные сейчас недоступны.",
+  "api.error.STALE_GENERATION": "Рыночное представление обновилось. Запросите первую страницу.",
+  "api.error.INTERNAL_ERROR": "Не удалось выполнить запрос.",
+  "api.error.UNVERIFIED_EVENT_EVIDENCE": "Этот маршрут принимает сделки с ручным или неизвестным происхождением."
 }

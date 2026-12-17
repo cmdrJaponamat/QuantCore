@@ -18,8 +18,14 @@ dependencies = [
 
 [project.scripts]
 quantcore = "quantcore.cli:entrypoint"
+quantcore-api = "quantcore.api.server:main"
 
 [project.optional-dependencies]
+server = [
+    "fastapi>=0.128,<1",
+    "uvicorn>=0.40,<1",
+    "psycopg[binary,pool]>=3.2,<4",
+]
 personal = [
     "psycopg[binary,pool]>=3.2,<4",
 ]
