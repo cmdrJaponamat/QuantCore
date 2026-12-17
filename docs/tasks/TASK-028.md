@@ -1,6 +1,6 @@
 # TASK-028 — Market Analysis Foundation
 
-**Статус — REVIEW.** [Дорожная карта](../ROADMAP.md#task-028) · [ADR-028](../decisions/ADR-028-market-analysis-foundation.md)
+**Статус — DONE.** Владелец принял реализацию. [Дорожная карта](../ROADMAP.md#task-028) · [ADR-028](../decisions/ADR-028-market-analysis-foundation.md)
 
 Фундамент реализован в `quantcore.research`. Точка входа `analyze(series, plan, *, factor=None)` принимает типизированные ряды и календарь решений, возвращает `ResearchReport`. Поддерживаются уровни инструмента, сравнений внутри рынка и класса, межклассовых сравнений. [Контракт, методы и пример](../research/MARKET_ANALYSIS_FOUNDATION.md)
 

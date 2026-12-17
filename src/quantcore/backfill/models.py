@@ -47,6 +47,7 @@ class GapReason(StrEnum):
     OUTSIDE_SOURCE_WINDOW = "OUTSIDE_SOURCE_WINDOW"
     UNPROCESSED = "UNPROCESSED"
     NO_OBSERVATION = "NO_OBSERVATION"
+    EXPECTED_CLOSURE = "EXPECTED_CLOSURE"
 
 
 class TimeRange(DomainModel):
@@ -82,7 +83,12 @@ class BackfillRequest(DomainModel):
     def check_request(self) -> Self:
         if (
             self.market.market_segment_id is None
-            or self.data_type not in (MarketDataType.OFFER_HISTORY, MarketDataType.MARKET_BAR)
+            or self.data_type
+            not in (
+                MarketDataType.OFFER_HISTORY,
+                MarketDataType.REFERENCE_HISTORY,
+                MarketDataType.MARKET_BAR,
+            )
             or not aligned(self.interval.start, self.resolution)
             or not aligned(self.interval.end, self.resolution)
             or len(set(self.series)) != len(self.series)
@@ -93,7 +99,7 @@ class BackfillRequest(DomainModel):
                 if self.data_type != MarketDataType.MARKET_BAR:
                     raise ValueError("для истории предложений нужно соответствие инструмента")
             elif (
-                self.data_type != MarketDataType.OFFER_HISTORY
+                self.data_type == MarketDataType.MARKET_BAR
                 or item.source_id != self.market.source_id
                 or item.source_market_mapping_id not in (None, self.market.source_market_mapping_id)
             ):
@@ -133,6 +139,7 @@ class BackfillCheckpoint(DomainModel):
     next_start: Instant | None
     cursor: Cursor | None = None
     visited_cursors: tuple[Cursor, ...] = ()
+    closed_weekdays: frozenset[Annotated[int, Field(ge=0, le=6)]] = frozenset()
     requests: Count = 0
     pages_received: Count = 0
     pages: tuple[PageProgress, ...] = ()

@@ -20,7 +20,11 @@ from quantcore.core.models import (
 )
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-BAR_PERIODS = {Resolution.HOURLY: timedelta(hours=1), Resolution.DAILY: timedelta(days=1)}
+BAR_PERIODS = {
+    Resolution.MINUTE: timedelta(minutes=1),
+    Resolution.HOURLY: timedelta(hours=1),
+    Resolution.DAILY: timedelta(days=1),
+}
 
 
 class PriceSemantics(StrEnum):

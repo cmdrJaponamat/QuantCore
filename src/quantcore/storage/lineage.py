@@ -35,6 +35,8 @@ _HISTORY = """
     FROM market_offer_history h JOIN history_deadlines d USING (history_id, revision)
     WHERE h.source_id = r.source_id AND h.first_response_id = r.response_id
       AND h.history_id = ? AND h.revision = ?
+      AND coalesce(json_extract_string(h.observation_json, '$.data_type'),
+                   'OFFER_HISTORY') = 'OFFER_HISTORY'
 """
 _INPUT_QUERIES = {
     BarInputKind.MARKET_BAR: _VERIFIED_BAR,

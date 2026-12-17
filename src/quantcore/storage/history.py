@@ -8,8 +8,15 @@ from typing import NamedTuple
 from duckdb import DuckDBPyConnection
 
 from quantcore.adapters.base import HistoricalPriceObservation, HistoryResult
+from quantcore.core.enums import MarketDataType
 from quantcore.core.models import DataProvenance, DataUsagePolicy
-from quantcore.storage.base import SaveResult, SaveStatus, StorageFilter, StoredHistory
+from quantcore.storage.base import (
+    SaveResult,
+    SaveStatus,
+    StorageConflictError,
+    StorageFilter,
+    StoredHistory,
+)
 from quantcore.storage.schema import encode_decimal
 
 
@@ -30,6 +37,7 @@ def prepare_history(result: HistoryResult) -> list[PreparedHistory]:
     prepared = []
     for row in sorted(result.observations, key=lambda value: value.period_start):
         item = row.instrument
+        reference = row.data_type == MarketDataType.REFERENCE_HISTORY
         key = _digest(
             (
                 market.source_id,
@@ -46,6 +54,7 @@ def prepare_history(result: HistoryResult) -> list[PreparedHistory]:
                 row.period_start,
                 row.currency,
                 row.aggregation_method,
+                *((row.data_type.value,) if reference else ()),
             )
         )
         content = _digest(
@@ -57,9 +66,13 @@ def prepare_history(result: HistoryResult) -> list[PreparedHistory]:
                 row.period_status,
                 row.is_final,
                 row.availability_basis,
-                {key: encode_decimal(value) for key, value in row.price_metrics.items()},
+                {
+                    key: encode_decimal(value, signed=reference)
+                    for key, value in row.price_metrics.items()
+                },
                 {key: encode_decimal(value) for key, value in row.quantity_metrics.items()},
                 result.provenance.normalizer_version,
+                *((row.available_at,) if reference else ()),
             )
         )
         prepared.append(PreparedHistory(row, key, content))
@@ -74,23 +87,30 @@ def save_history_versions(
     revisions = 0
     source = result.market.source_id
     receipt = result.response.response_id
-    latest = {
-        row[0]: row[1:]
-        for row in db.execute(
-            """
+    reference = result.request.data_type == MarketDataType.REFERENCE_HISTORY
+    latest_only = " QUALIFY row_number() OVER (PARTITION BY history_id ORDER BY revision DESC) = 1"
+    registered = db.execute(
+        """
             SELECT history_id, revision, content_fingerprint
             FROM market_offer_history WHERE history_id IN (SELECT unnest(?::VARCHAR[]))
-            QUALIFY row_number() OVER (PARTITION BY history_id ORDER BY revision DESC) = 1
-            """,
-            [[entry.key for entry in prepared]],
-        ).fetchall()
-    }
+            """
+        + ("" if reference else latest_only),
+        [[entry.key for entry in prepared]],
+    ).fetchall()
+    versions = {(key, rev): fingerprint for key, rev, fingerprint in registered}
+    latest = {key: (rev, fingerprint) for key, rev, fingerprint in registered}
     for observation, key, content in prepared:
         previous = latest.get(key)
-        if previous is not None and previous[1] == content:
-            revision = previous[0]
+        if reference:
+            revision = observation.revision
+            known = versions.get((key, revision))
+            if known is not None and known != content:
+                raise StorageConflictError("Ревизия справочного курса уже зарегистрирована.")
+            insert = known is None
         else:
-            revision = previous[0] + 1 if previous else 1
+            insert = previous is None or previous[1] != content
+            revision = (previous[0] + int(insert)) if previous else 1
+        if insert:
             revisions += int(previous is not None)
             stored = observation.model_copy(update={"revision": revision})
             rows.append(
@@ -127,7 +147,11 @@ def save_history_versions(
 
 
 def read_history_rows(
-    db: DuckDBPyConnection, selection: StorageFilter, now: datetime
+    db: DuckDBPyConnection,
+    selection: StorageFilter,
+    now: datetime,
+    *,
+    reference_versions: bool = False,
 ) -> tuple[StoredHistory, ...]:
     filters = ["h.available_at <= ?", "(d.expires_at IS NULL OR d.expires_at > ?)"]
     params: list = [min(selection.as_of, now) if selection.as_of else now, now]
@@ -139,13 +163,24 @@ def read_history_rows(
         if value is not None:
             filters.append(f"h.period_start {op} ?")
             params.append(value)
+    latest_only = "QUALIFY row_number() OVER (PARTITION BY history_id ORDER BY revision DESC) = 1"
+    if reference_versions:
+        filters.append(
+            "json_extract_string(h.observation_json, '$.data_type') = 'REFERENCE_HISTORY'"
+        )
+        latest_only = ""
+    else:
+        filters.append(
+            "coalesce(json_extract_string(h.observation_json, '$.data_type'), 'OFFER_HISTORY')"
+            " = 'OFFER_HISTORY'"
+        )
     rows = db.execute(
         f"""
             WITH visible AS (
                 SELECT h.*, d.expires_at FROM market_offer_history h
                 JOIN history_deadlines d USING (history_id, revision)
                 WHERE {" AND ".join(filters)}
-                QUALIFY row_number() OVER (PARTITION BY history_id ORDER BY revision DESC) = 1
+                {latest_only}
             )
             SELECT h.history_id, h.observation_json, r.provenance_json, p.policy_json,
                    r.ingested_at, h.available_at, h.expires_at
@@ -153,7 +188,7 @@ def read_history_rows(
             JOIN source_responses r
               ON (r.source_id, r.response_id) = (h.source_id, h.first_response_id)
             JOIN data_usage_policies p ON (p.source_id, p.policy_id) = (r.source_id, r.policy_id)
-            ORDER BY h.period_start, h.history_id
+            ORDER BY h.period_start, h.history_id, h.revision
         """,
         params,
     ).fetchall()

@@ -199,7 +199,9 @@ def _check_precision(row: Observation) -> None:
         for value in (row.volume, row.coverage):
             encode_decimal(value)
     elif isinstance(row, HistoricalPriceObservation):
-        for value in (*row.price_metrics.values(), *row.quantity_metrics.values()):
+        for value in row.price_metrics.values():
+            encode_decimal(value, signed=row.data_type == MarketDataType.REFERENCE_HISTORY)
+        for value in row.quantity_metrics.values():
             encode_decimal(value)
     else:
         for name in DECIMAL_COLUMNS:
@@ -627,7 +629,11 @@ class QualityEngine:
                 )
                 outside = sum(at < first_slot or at > current_slot for at in empty)
                 in_window = [at for at in empty if first_slot <= at <= current_slot]
-                expected = sum(self._closed(at) for at in in_window)
+                expected = sum(
+                    self._closed(at)
+                    or (limits is not None and at.weekday() in limits.closed_weekdays)
+                    for at in in_window
+                )
                 missing = len(in_window) - expected
                 if outside:
                     assessment.finding(
@@ -798,7 +804,11 @@ class QualityEngine:
                     or row.period_status == PeriodStatus.OPEN
                 ):
                     continue
-                key = "minimum_offer_price"
+                key = (
+                    next(iter(row.price_metrics))
+                    if row.data_type == MarketDataType.REFERENCE_HISTORY
+                    else "minimum_offer_price"
+                )
                 signature = (
                     row.instrument.source_instrument_mapping_id,
                     row.resolution,

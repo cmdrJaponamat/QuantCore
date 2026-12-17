@@ -136,7 +136,10 @@ class AdapterCapabilities(DomainModel):
 
     @model_validator(mode="after")
     def check_capabilities(self) -> Self:
-        if (MarketDataType.OFFER_HISTORY in self.data_types) != self.supports_history:
+        if (
+            bool(self.data_types & {MarketDataType.OFFER_HISTORY, MarketDataType.REFERENCE_HISTORY})
+            != self.supports_history
+        ):
             raise ValueError("история предложения требует указания доступных разрешений")
         if (MarketDataType.MARKET_BAR in self.data_types) != bool(self.bar_resolutions):
             raise ValueError("рыночные свечи требуют указания доступных разрешений")

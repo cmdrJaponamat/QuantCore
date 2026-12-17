@@ -44,13 +44,15 @@ _CLOCK = TypeAdapter(Instant)
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
-def _identity(request: BackfillRequest) -> str:
+def _identity(request: BackfillRequest, dataset: str | None = None) -> str:
     fields = request.model_dump(mode="json", exclude={"resume_id", "request_budget"})
     # A refreshed verification timestamp is not a change of market or instrument.
     fields["market"].pop("verified_at", None)
     for instrument in fields["instruments"]:
         if isinstance(instrument, dict):
             instrument.pop("verified_at", None)
+    if dataset is not None:
+        fields["dataset"] = dataset
     return sha256(dumps(fields, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:32]
 
 
@@ -99,7 +101,7 @@ class BackfillEngine:
         if checkpoint_id is not None and (request.resume_id is not None or not self.checkpoints):
             raise StorageError("REQUIRES_SCHEDULER_CHECKPOINT")
         job_id = request.resume_id or checkpoint_id or uuid4().hex
-        identity = _identity(request)
+        identity = _identity(request, self.adapter.history_identity)
         if request.resume_id is not None and self.checkpoints is None:
             raise StorageError("Возобновление требует каталога контрольных точек.")
         if request.mode == CollectionMode.PERSIST and (
@@ -122,6 +124,7 @@ class BackfillEngine:
         )
         supported = (
             limits is not None
+            and request.data_type in caps.data_types
             and request.resolution in resolutions
             and request.market.source_id == self.adapter.source.source_id
         )
@@ -138,6 +141,7 @@ class BackfillEngine:
             next_start=None,
             storage_target=target,
             storage_generation=generation,
+            closed_weekdays=limits.closed_weekdays if limits else frozenset(),
         )
         if not supported or limits is None:
             return self._report(
@@ -232,6 +236,7 @@ class BackfillEngine:
                 spec = CollectionRequest(
                     mode=request.mode,
                     history_request=HistoryRequest(
+                        data_type=request.data_type,
                         market=request.market,
                         instrument=item,
                         resolution=request.resolution,
@@ -341,7 +346,7 @@ class BackfillEngine:
                     for start in prior.starts
                 }
                 if run.next_cursor in current.visited_cursors or (
-                    seen and set(page.starts) <= seen
+                    not limits.revisits_intervals and seen and set(page.starts) <= seen
                 ):
                     reason = (BackfillCode.NO_PROGRESS,)
                     status = BackfillStatus.PARTIAL
@@ -374,7 +379,11 @@ class BackfillEngine:
             coverage = _gaps(request, current)
             if not any(page.starts for page in current.pages):
                 status = BackfillStatus.NO_DATA
-            elif coverage or _provisional(current) or any(page.partial for page in current.pages):
+            elif (
+                any(gap.reason != GapReason.EXPECTED_CLOSURE for gap in coverage)
+                or _provisional(current)
+                or any(page.partial for page in current.pages)
+            ):
                 status = BackfillStatus.PARTIAL
             else:
                 status = BackfillStatus.COMPLETED
@@ -533,4 +542,25 @@ def _gaps(request: BackfillRequest, current: BackfillCheckpoint) -> tuple[Backfi
                         reason=reason,
                     )
                 )
-    return tuple(gaps)
+    if not current.closed_weekdays:
+        return tuple(gaps)
+    scheduled = []
+    for gap in gaps:
+        if gap.reason != GapReason.NO_OBSERVATION:
+            scheduled.append(gap)
+            continue
+        start = gap.interval.start
+        while start < gap.interval.end:
+            closed = start.weekday() in current.closed_weekdays
+            end = min(start + step, gap.interval.end)
+            while end < gap.interval.end and (end.weekday() in current.closed_weekdays) == closed:
+                end = min(end + step, gap.interval.end)
+            scheduled.append(
+                BackfillGap(
+                    instrument=gap.instrument,
+                    interval=TimeRange(start=start, end=end),
+                    reason=GapReason.EXPECTED_CLOSURE if closed else gap.reason,
+                )
+            )
+            start = end
+    return tuple(scheduled)

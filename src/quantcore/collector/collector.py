@@ -158,7 +158,7 @@ class Collector:
             operation, save_name, data_type = (
                 Operation.FETCH_HISTORY,
                 "save_history",
-                MarketDataType.OFFER_HISTORY,
+                incoming.data_type,
             )
         else:
             operation, save_name, data_type = (
@@ -223,7 +223,10 @@ class Collector:
                     before_request(operation.value)
                 fetched = self._adapter.fetch_bars(market_request)
             elif isinstance(market_request, HistoryRequest):
-                if market_request.resolution not in capabilities.history_resolutions:
+                if (
+                    market_request.resolution not in capabilities.history_resolutions
+                    or data_type not in capabilities.data_types
+                ):
                     raise UnsupportedOperationError(source_id=source.source_id, operation=operation)
                 if not self._adapter.guards_transport_requests:
                     before_request(operation.value)

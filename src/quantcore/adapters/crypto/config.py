@@ -6,7 +6,6 @@ from pydantic import Field, PositiveInt, model_validator
 from pydantic_settings import SettingsConfigDict
 
 from quantcore.adapters.crypto.constants import KRAKEN_HISTORY_LIMIT
-from quantcore.core.bars import BAR_PERIODS
 from quantcore.core.enums import Resolution
 from quantcore.core.models import Id
 from quantcore.settings_sources import LayeredSettings
@@ -29,7 +28,10 @@ class CCXTSettings(LayeredSettings):
         if (
             not self.symbols
             or not self.timeframes
-            or any(timeframe not in BAR_PERIODS for timeframe in self.timeframes)
+            or any(
+                timeframe not in (Resolution.HOURLY, Resolution.DAILY)
+                for timeframe in self.timeframes
+            )
             or len(set(self.symbols)) != len(self.symbols)
             or len(set(self.timeframes)) != len(self.timeframes)
             or len(self.symbols) * len(self.timeframes) > self.max_series_per_run

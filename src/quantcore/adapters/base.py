@@ -2,7 +2,7 @@
 
 from abc import ABC, abstractmethod
 from datetime import timedelta
-from typing import Self
+from typing import Annotated, Literal, Self
 
 from pydantic import Field, StrictBool, model_validator
 
@@ -36,6 +36,7 @@ from quantcore.core.models import (
     MarketOfferSnapshot,
     MarketSnapshot,
     Revision,
+    SignedAmount,
     SnapshotIdentity,
     SourceInstrumentMapping,
     SourceMarketMapping,
@@ -95,9 +96,15 @@ class HistoryLimits(DomainModel):
     server_time_range: StrictBool
     cursor_pagination: StrictBool = False
     min_request_interval: timedelta | None = Field(default=None, ge=timedelta(0))
+    revisits_intervals: StrictBool = False
+    closed_weekdays: frozenset[Annotated[int, Field(ge=0, le=6)]] = frozenset()
 
 
 class HistoryRequest(MarketRequest):
+    data_type: Literal[MarketDataType.OFFER_HISTORY, MarketDataType.REFERENCE_HISTORY] = Field(
+        default=MarketDataType.OFFER_HISTORY,
+        exclude_if=lambda value: value == MarketDataType.OFFER_HISTORY,
+    )
     instrument: SourceInstrumentMapping
     period_start: Instant
     period_end: Instant
@@ -143,14 +150,19 @@ class MarketBarRequest(MarketRequest):
 
 
 class HistoricalPriceObservation(DomainModel):
-    """Offer history for one instrument, with per-metric semantics."""
+    """Historical metrics with explicit offer or reference semantics."""
+
+    data_type: Literal[MarketDataType.OFFER_HISTORY, MarketDataType.REFERENCE_HISTORY] = Field(
+        default=MarketDataType.OFFER_HISTORY,
+        exclude_if=lambda value: value == MarketDataType.OFFER_HISTORY,
+    )
 
     instrument: SourceInstrumentMapping
     period_start: Instant
     period_end: Instant
     resolution: Resolution
     currency: Id
-    price_metrics: dict[Id, Amount | None] = Field(default_factory=dict)
+    price_metrics: dict[Id, SignedAmount | None] = Field(default_factory=dict)
     quantity_metrics: dict[Id, Amount | None] = Field(default_factory=dict)
     aggregation_method: dict[Id, Id] = Field(default_factory=dict)
     observation_state: ObservationState
@@ -161,6 +173,8 @@ class HistoricalPriceObservation(DomainModel):
     published_at: Instant | None = None
     available_at: Instant | None = None
     availability_basis: AvailabilityBasis = AvailabilityBasis.UNKNOWN
+    version_evidence: Id | None = Field(default=None, exclude_if=lambda value: value is None)
+    version_sha256: Id | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def check_period(self) -> Self:
@@ -182,6 +196,38 @@ class HistoricalPriceObservation(DomainModel):
             raise ValueError("закрытый агрегат не доступен до конца периода")
         if self.price_metrics.keys() & self.quantity_metrics.keys():
             raise ValueError("цена и количество не могут использовать одно имя метрики")
+        reference = self.data_type == MarketDataType.REFERENCE_HISTORY
+        if not reference and any(
+            value is not None and value < 0 for value in self.price_metrics.values()
+        ):
+            raise ValueError("цена предложения не может быть отрицательной")
+        if reference and (
+            self.quantity_metrics
+            or len(self.price_metrics) != 1
+            or self.price_metrics.keys() != self.aggregation_method.keys()
+            or self.period_status != PeriodStatus.CLOSED
+            or self.is_final is not True
+            or self.observed_at is None
+            or self.available_at is None
+            or self.version_evidence is None
+            or self.version_sha256 is None
+            or self.observation_state == ObservationState.NO_ACTIVE_OFFERS
+            or (next(iter(self.price_metrics.values())) is None)
+            != (self.observation_state == ObservationState.MISSING)
+            or self.availability_basis
+            not in (
+                AvailabilityBasis.SOURCE_VERSION_PUBLISHED,
+                AvailabilityBasis.SOURCE_VERSION_DATE_BOUND,
+            )
+        ):
+            raise ValueError(
+                "справочный курс требует отдельной семантики и подтверждённого выпуска"
+            )
+        if (
+            self.availability_basis == AvailabilityBasis.SOURCE_VERSION_DATE_BOUND
+            and self.published_at is not None
+        ):
+            raise ValueError("граница даты не является точным временем публикации")
         metrics = self.price_metrics | self.quantity_metrics
         if any(
             value is not None and key not in self.aggregation_method
@@ -352,6 +398,11 @@ class HistoryResult(AdapterResult):
             raise ValueError("историческая страница превышает лимит или содержит повтор интервала")
         if any(
             row.instrument != self.request.instrument
+            or row.data_type != self.request.data_type
+            or (
+                row.data_type == MarketDataType.REFERENCE_HISTORY
+                and row.available_at > self.response.received_at
+            )
             or row.resolution != self.request.resolution
             or row.period_start < self.request.period_start
             or row.period_end > self.request.period_end
@@ -437,6 +488,7 @@ class MarketDataAdapter(ABC):
     """Require source metadata. Optional operations have consistent failure defaults."""
 
     guards_transport_requests = False
+    history_identity: str | None = None
 
     @property
     @abstractmethod

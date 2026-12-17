@@ -113,6 +113,7 @@ class QualitySettings(DomainModel):
         {
             MarketDataType.OFFER_SNAPSHOT,
             MarketDataType.OFFER_HISTORY,
+            MarketDataType.REFERENCE_HISTORY,
             MarketDataType.MARKET_BAR,
         }
     )

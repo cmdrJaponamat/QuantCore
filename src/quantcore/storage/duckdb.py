@@ -1211,7 +1211,7 @@ class DuckDBStorage:
             provenance_json = result.provenance.model_dump_json(exclude={"raw_checksum"})
             digest = _digest(
                 (
-                    "OFFER_HISTORY",
+                    result.request.data_type.value,
                     response_json,
                     provenance_json,
                     result.usage_policy.model_dump(mode="json"),
@@ -1284,6 +1284,14 @@ class DuckDBStorage:
     def read_history(self, selection: StorageFilter | None = None) -> tuple[StoredHistory, ...]:
         with self._lock:
             return read_history_rows(self._db, selection or StorageFilter(), self._now())
+
+    def read_reference_history(
+        self, selection: StorageFilter | None = None
+    ) -> tuple[StoredHistory, ...]:
+        with self._lock:
+            return read_history_rows(
+                self._db, selection or StorageFilter(), self._now(), reference_versions=True
+            )
 
     def read_bars(self, selection: StorageFilter | None = None) -> tuple[MarketBar, ...]:
         with self._lock:
