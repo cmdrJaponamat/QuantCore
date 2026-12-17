@@ -1,0 +1,913 @@
+{
+  "year": 2010,
+  "index_url": "https://www.federalreserve.gov/releases/h10/2010.htm",
+  "index_sha256": "e02c40c01f78cc9fb36267e542d4893f6e1159397ca0af9f1bd69536ef5e68fd",
+  "releases": 50,
+  "source_bytes": 507919,
+  "slots": 1500,
+  "missing": 48,
+  "late_versions": 2,
+  "max_lag_days": 2465,
+  "manifest": [
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100104/",
+      "sha256": "6d6a7e75fe9aaaae12bc713263a2edb27e8ec13e00e507578ed962156bf89d73",
+      "last_modified": "Mon, 08 Nov 2010 21:19:36 GMT",
+      "bytes": 9480,
+      "release": "2010-01-04",
+      "dates": [
+        "2009-12-28",
+        "2009-12-29",
+        "2009-12-30",
+        "2009-12-31",
+        "2010-01-01"
+      ],
+      "available_at": "2010-11-09T05:00:00+00:00",
+      "lag_days": 308,
+      "slots": 30,
+      "missing": 6
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100111/",
+      "sha256": "1f8cd7e50d922b7ac7be3436ab06d59ac4016de8afca235118194bca2582a053",
+      "last_modified": "Tue, 19 Jan 2010 21:21:48 GMT",
+      "bytes": 9822,
+      "release": "2010-01-11",
+      "dates": [
+        "2010-01-04",
+        "2010-01-05",
+        "2010-01-06",
+        "2010-01-07",
+        "2010-01-08"
+      ],
+      "available_at": "2010-01-20T05:00:00+00:00",
+      "lag_days": 8,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100119/",
+      "sha256": "8a73ae2015715642b5355465d2457ac5a6d55463021dac0b34ca8bcd326b2160",
+      "last_modified": "Mon, 25 Jan 2010 21:21:33 GMT",
+      "bytes": 9683,
+      "release": "2010-01-19",
+      "dates": [
+        "2010-01-11",
+        "2010-01-12",
+        "2010-01-13",
+        "2010-01-14",
+        "2010-01-15"
+      ],
+      "available_at": "2010-01-26T05:00:00+00:00",
+      "lag_days": 6,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100125/",
+      "sha256": "78b4af4d6ee89990fd90bb86a5f18b25cc532bf4822d0d530dd0a01d76f3e216",
+      "last_modified": "Mon, 01 Feb 2010 21:15:54 GMT",
+      "bytes": 9823,
+      "release": "2010-01-25",
+      "dates": [
+        "2010-01-18",
+        "2010-01-19",
+        "2010-01-20",
+        "2010-01-21",
+        "2010-01-22"
+      ],
+      "available_at": "2010-02-02T05:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 6
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100201/",
+      "sha256": "581489b80526ac306789b49476bd7e53fc9d40ce5dfc480be7268c4dc2e7df31",
+      "last_modified": "Fri, 12 Feb 2010 21:16:53 GMT",
+      "bytes": 9946,
+      "release": "2010-02-01",
+      "dates": [
+        "2010-01-25",
+        "2010-01-26",
+        "2010-01-27",
+        "2010-01-28",
+        "2010-01-29"
+      ],
+      "available_at": "2010-02-13T05:00:00+00:00",
+      "lag_days": 11,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100212/",
+      "sha256": "6968815103c5c4f82c4378919ab9734248dc3a9917e53270d01741abdec84ce9",
+      "last_modified": "Tue, 16 Feb 2010 21:16:16 GMT",
+      "bytes": 9949,
+      "release": "2010-02-12",
+      "dates": [
+        "2010-02-01",
+        "2010-02-02",
+        "2010-02-03",
+        "2010-02-04",
+        "2010-02-05"
+      ],
+      "available_at": "2010-02-17T05:00:00+00:00",
+      "lag_days": 4,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100216/",
+      "sha256": "599314a965c612c3a507cb72274c64a80c13b2afa236381dad8e5ada1ce8e732",
+      "last_modified": "Mon, 22 Feb 2010 21:16:26 GMT",
+      "bytes": 9950,
+      "release": "2010-02-16",
+      "dates": [
+        "2010-02-08",
+        "2010-02-09",
+        "2010-02-10",
+        "2010-02-11",
+        "2010-02-12"
+      ],
+      "available_at": "2010-02-23T05:00:00+00:00",
+      "lag_days": 6,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100301/",
+      "sha256": "f95e75875b1c7b1419f01cbc9b7955f2f8dbf8115754c0897a3eb5224ff5a54a",
+      "last_modified": "Mon, 08 Mar 2010 21:17:14 GMT",
+      "bytes": 9790,
+      "release": "2010-03-01",
+      "dates": [
+        "2010-02-22",
+        "2010-02-23",
+        "2010-02-24",
+        "2010-02-25",
+        "2010-02-26"
+      ],
+      "available_at": "2010-03-09T05:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100308/",
+      "sha256": "9568eab14b2ec4014a7f8fd6501f91b9f466bafbe00477fe0ace4826a79fc86e",
+      "last_modified": "Mon, 15 Mar 2010 20:17:44 GMT",
+      "bytes": 9932,
+      "release": "2010-03-08",
+      "dates": [
+        "2010-03-01",
+        "2010-03-02",
+        "2010-03-03",
+        "2010-03-04",
+        "2010-03-05"
+      ],
+      "available_at": "2010-03-16T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100315/",
+      "sha256": "abde4f10b53c05e8e4fe4a9783299a7bbb81aee38d652e0a0e0bda96489d4cdb",
+      "last_modified": "Mon, 22 Mar 2010 20:18:01 GMT",
+      "bytes": 9794,
+      "release": "2010-03-15",
+      "dates": [
+        "2010-03-08",
+        "2010-03-09",
+        "2010-03-10",
+        "2010-03-11",
+        "2010-03-12"
+      ],
+      "available_at": "2010-03-23T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100322/",
+      "sha256": "5b499778c2e7ade6326d435358ff7e54a68d4f57496655e93ba3ade69ad2989a",
+      "last_modified": "Mon, 29 Mar 2010 20:18:32 GMT",
+      "bytes": 9937,
+      "release": "2010-03-22",
+      "dates": [
+        "2010-03-15",
+        "2010-03-16",
+        "2010-03-17",
+        "2010-03-18",
+        "2010-03-19"
+      ],
+      "available_at": "2010-03-30T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100329/",
+      "sha256": "805c7828f07a77444f0c44918d895e4ad3e5932a98ea5f9f9f213ea9aceae2be",
+      "last_modified": "Mon, 05 Apr 2010 20:19:04 GMT",
+      "bytes": 9937,
+      "release": "2010-03-29",
+      "dates": [
+        "2010-03-22",
+        "2010-03-23",
+        "2010-03-24",
+        "2010-03-25",
+        "2010-03-26"
+      ],
+      "available_at": "2010-04-06T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100405/",
+      "sha256": "8ceb8df7c81288159c123560a14dc408179c51a08cac53af00b5fe63d71ea66d",
+      "last_modified": "Mon, 12 Apr 2010 20:20:01 GMT",
+      "bytes": 9932,
+      "release": "2010-04-05",
+      "dates": [
+        "2010-03-29",
+        "2010-03-30",
+        "2010-03-31",
+        "2010-04-01",
+        "2010-04-02"
+      ],
+      "available_at": "2010-04-13T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100412/",
+      "sha256": "479170dc93133c9a0f2855feb670ef97d99a23e5acdb242fdef2f4c8bd85e786",
+      "last_modified": "Mon, 19 Apr 2010 20:19:49 GMT",
+      "bytes": 9936,
+      "release": "2010-04-12",
+      "dates": [
+        "2010-04-05",
+        "2010-04-06",
+        "2010-04-07",
+        "2010-04-08",
+        "2010-04-09"
+      ],
+      "available_at": "2010-04-20T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100419/",
+      "sha256": "aaee5fde3207c594a1102a7e15712750900e550bbcb27fb1bd7142f941cb1fed",
+      "last_modified": "Mon, 26 Apr 2010 20:20:12 GMT",
+      "bytes": 9937,
+      "release": "2010-04-19",
+      "dates": [
+        "2010-04-12",
+        "2010-04-13",
+        "2010-04-14",
+        "2010-04-15",
+        "2010-04-16"
+      ],
+      "available_at": "2010-04-27T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100426/",
+      "sha256": "5af59a2616a15c52ff51d67c2008e69c1e46c5a5024648ee99b40f59009389be",
+      "last_modified": "Mon, 03 May 2010 20:20:28 GMT",
+      "bytes": 9794,
+      "release": "2010-04-26",
+      "dates": [
+        "2010-04-19",
+        "2010-04-20",
+        "2010-04-21",
+        "2010-04-22",
+        "2010-04-23"
+      ],
+      "available_at": "2010-05-04T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100503/",
+      "sha256": "02596c45687c83983b24a933806f0576ce07354e9f14ab40dbe35c6f2603cd49",
+      "last_modified": "Mon, 10 May 2010 20:20:59 GMT",
+      "bytes": 9925,
+      "release": "2010-05-03",
+      "dates": [
+        "2010-04-26",
+        "2010-04-27",
+        "2010-04-28",
+        "2010-04-29",
+        "2010-04-30"
+      ],
+      "available_at": "2010-05-11T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100510/",
+      "sha256": "c67be985e96af9d8262ff03c4487ce395452a884c349533fb5c2f54cc9c5aba9",
+      "last_modified": "Mon, 17 May 2010 20:14:44 GMT",
+      "bytes": 10187,
+      "release": "2010-05-10",
+      "dates": [
+        "2010-05-03",
+        "2010-05-04",
+        "2010-05-05",
+        "2010-05-06",
+        "2010-05-07"
+      ],
+      "available_at": "2010-05-18T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100517/",
+      "sha256": "afee73e23fdf3b8daf24340b0d2b060a8258dbd8d6524c3b89dc0685835b3416",
+      "last_modified": "Wed, 26 May 2010 19:15:15 GMT",
+      "bytes": 10335,
+      "release": "2010-05-17",
+      "dates": [
+        "2010-05-10",
+        "2010-05-11",
+        "2010-05-12",
+        "2010-05-13",
+        "2010-05-14"
+      ],
+      "available_at": "2010-05-27T04:00:00+00:00",
+      "lag_days": 9,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100526/",
+      "sha256": "b5209f0bbd918f26ad820a08f46f0398f13e2cc1879e331f2b5a873b47f8db17",
+      "last_modified": "Thu, 23 Feb 2017 12:53:23 GMT",
+      "bytes": 10234,
+      "release": "2010-05-26",
+      "dates": [
+        "2010-05-17",
+        "2010-05-18",
+        "2010-05-19",
+        "2010-05-20",
+        "2010-05-21"
+      ],
+      "available_at": "2017-02-24T05:00:00+00:00",
+      "lag_days": 2465,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100601/",
+      "sha256": "0a3cfd39f6fff2a9770ea63c6e2350473706577d6f2f67c172c88043164c1fb9",
+      "last_modified": "Mon, 07 Jun 2010 20:16:02 GMT",
+      "bytes": 10335,
+      "release": "2010-06-01",
+      "dates": [
+        "2010-05-24",
+        "2010-05-25",
+        "2010-05-26",
+        "2010-05-27",
+        "2010-05-28"
+      ],
+      "available_at": "2010-06-08T04:00:00+00:00",
+      "lag_days": 6,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100607/",
+      "sha256": "54e047d313d32fc36a34785830ae22a6de44d055d72d8d4daec0650bb46adddd",
+      "last_modified": "Mon, 14 Jun 2010 20:16:28 GMT",
+      "bytes": 10359,
+      "release": "2010-06-07",
+      "dates": [
+        "2010-05-31",
+        "2010-06-01",
+        "2010-06-02",
+        "2010-06-03",
+        "2010-06-04"
+      ],
+      "available_at": "2010-06-15T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 6
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100614/",
+      "sha256": "89cf260534c9fe5db856885f92bad7972bfc59583bd5c7317763719f8792ea02",
+      "last_modified": "Mon, 21 Jun 2010 20:16:52 GMT",
+      "bytes": 10339,
+      "release": "2010-06-14",
+      "dates": [
+        "2010-06-07",
+        "2010-06-08",
+        "2010-06-09",
+        "2010-06-10",
+        "2010-06-11"
+      ],
+      "available_at": "2010-06-22T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100621/",
+      "sha256": "7ff69b4a16e2b7931efd51f0eb626e615e214b876da530f57166743726cd9f16",
+      "last_modified": "Mon, 28 Jun 2010 20:17:17 GMT",
+      "bytes": 10339,
+      "release": "2010-06-21",
+      "dates": [
+        "2010-06-14",
+        "2010-06-15",
+        "2010-06-16",
+        "2010-06-17",
+        "2010-06-18"
+      ],
+      "available_at": "2010-06-29T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100628/",
+      "sha256": "780dcca98b088efcc52a1da78d9ba053cb0851aea7819569e29d1389fc13ed43",
+      "last_modified": "Tue, 06 Jul 2010 20:17:53 GMT",
+      "bytes": 10339,
+      "release": "2010-06-28",
+      "dates": [
+        "2010-06-21",
+        "2010-06-22",
+        "2010-06-23",
+        "2010-06-24",
+        "2010-06-25"
+      ],
+      "available_at": "2010-07-07T04:00:00+00:00",
+      "lag_days": 8,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100706/",
+      "sha256": "52ba81d144752fdf7c8c9763833d3a2a023f473c62c17e1eb34062a951a78c7d",
+      "last_modified": "Mon, 12 Jul 2010 20:18:15 GMT",
+      "bytes": 10334,
+      "release": "2010-07-06",
+      "dates": [
+        "2010-06-28",
+        "2010-06-29",
+        "2010-06-30",
+        "2010-07-01",
+        "2010-07-02"
+      ],
+      "available_at": "2010-07-13T04:00:00+00:00",
+      "lag_days": 6,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100712/",
+      "sha256": "edaac5d20559cd9428624e6b5c51aa112c67aadb41d849834a51afeaa91c52af",
+      "last_modified": "Mon, 19 Jul 2010 20:25:10 GMT",
+      "bytes": 10260,
+      "release": "2010-07-12",
+      "dates": [
+        "2010-07-05",
+        "2010-07-06",
+        "2010-07-07",
+        "2010-07-08",
+        "2010-07-09"
+      ],
+      "available_at": "2010-07-20T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 6
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100719/",
+      "sha256": "0358797da3dfd4db5aa691d3834d8ba1283c8cc2ad6cc48d77fef737fc0156aa",
+      "last_modified": "Mon, 26 Jul 2010 20:19:31 GMT",
+      "bytes": 10339,
+      "release": "2010-07-19",
+      "dates": [
+        "2010-07-12",
+        "2010-07-13",
+        "2010-07-14",
+        "2010-07-15",
+        "2010-07-16"
+      ],
+      "available_at": "2010-07-27T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100726/",
+      "sha256": "39ded2ba011b7e11b751ae5f3fccc5c82988963fefba9a1111bcc52c2359b8ec",
+      "last_modified": "Mon, 02 Aug 2010 20:15:27 GMT",
+      "bytes": 10339,
+      "release": "2010-07-26",
+      "dates": [
+        "2010-07-19",
+        "2010-07-20",
+        "2010-07-21",
+        "2010-07-22",
+        "2010-07-23"
+      ],
+      "available_at": "2010-08-03T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100802/",
+      "sha256": "a7dfcd9f5d7249cbf06c76abee19a938b257e0e1f591b793805f8fcf1bbea339",
+      "last_modified": "Mon, 09 Aug 2010 20:15:51 GMT",
+      "bytes": 10343,
+      "release": "2010-08-02",
+      "dates": [
+        "2010-07-26",
+        "2010-07-27",
+        "2010-07-28",
+        "2010-07-29",
+        "2010-07-30"
+      ],
+      "available_at": "2010-08-10T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100809/",
+      "sha256": "538cf4dfb9123573c1a526d7f6f1a85fc1603fa7a645d70c9d634cd96d87af56",
+      "last_modified": "Mon, 16 Aug 2010 20:15:07 GMT",
+      "bytes": 10342,
+      "release": "2010-08-09",
+      "dates": [
+        "2010-08-02",
+        "2010-08-03",
+        "2010-08-04",
+        "2010-08-05",
+        "2010-08-06"
+      ],
+      "available_at": "2010-08-17T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100816/",
+      "sha256": "7ff8bf161f49fb4e40f37b60aeaade15ceff9f590ef898b29e819366d453cd5d",
+      "last_modified": "Mon, 23 Aug 2010 20:15:20 GMT",
+      "bytes": 10347,
+      "release": "2010-08-16",
+      "dates": [
+        "2010-08-09",
+        "2010-08-10",
+        "2010-08-11",
+        "2010-08-12",
+        "2010-08-13"
+      ],
+      "available_at": "2010-08-24T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100823/",
+      "sha256": "7c7767bb814e6936192be96a63d229d0281dfce9c17b293c6e026b527a1ac1f0",
+      "last_modified": "Mon, 30 Aug 2010 20:15:45 GMT",
+      "bytes": 10347,
+      "release": "2010-08-23",
+      "dates": [
+        "2010-08-16",
+        "2010-08-17",
+        "2010-08-18",
+        "2010-08-19",
+        "2010-08-20"
+      ],
+      "available_at": "2010-08-31T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100830/",
+      "sha256": "dcd0e796bf73793f09d1d7ef002b65ed6105c4267a720b79f3d4eabfdca5fcd4",
+      "last_modified": "Tue, 07 Sep 2010 20:16:50 GMT",
+      "bytes": 10347,
+      "release": "2010-08-30",
+      "dates": [
+        "2010-08-23",
+        "2010-08-24",
+        "2010-08-25",
+        "2010-08-26",
+        "2010-08-27"
+      ],
+      "available_at": "2010-09-08T04:00:00+00:00",
+      "lag_days": 8,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100907/",
+      "sha256": "ae30eb83ee6951e4ac987ac98bf5840329102174e098764636b6c85a6d7e1d2d",
+      "last_modified": "Mon, 13 Sep 2010 20:16:29 GMT",
+      "bytes": 10354,
+      "release": "2010-09-07",
+      "dates": [
+        "2010-08-30",
+        "2010-08-31",
+        "2010-09-01",
+        "2010-09-02",
+        "2010-09-03"
+      ],
+      "available_at": "2010-09-14T04:00:00+00:00",
+      "lag_days": 6,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100913/",
+      "sha256": "e9979d9967c3ae83134d8c54d1fb09634ff020bdd1e421cecdd7970a3579bfbb",
+      "last_modified": "Mon, 20 Sep 2010 20:15:24 GMT",
+      "bytes": 10359,
+      "release": "2010-09-13",
+      "dates": [
+        "2010-09-06",
+        "2010-09-07",
+        "2010-09-08",
+        "2010-09-09",
+        "2010-09-10"
+      ],
+      "available_at": "2010-09-21T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 6
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100920/",
+      "sha256": "b12919b88018698568c6102fbecf6679436432412c9940c4ade2583b28a3960c",
+      "last_modified": "Mon, 27 Sep 2010 20:15:16 GMT",
+      "bytes": 10359,
+      "release": "2010-09-20",
+      "dates": [
+        "2010-09-13",
+        "2010-09-14",
+        "2010-09-15",
+        "2010-09-16",
+        "2010-09-17"
+      ],
+      "available_at": "2010-09-28T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20100927/",
+      "sha256": "a580c799397e9f0671d36c486eeda8ae4557a9f63200e61b08c5f578f20b7f5e",
+      "last_modified": "Mon, 04 Oct 2010 20:15:31 GMT",
+      "bytes": 10212,
+      "release": "2010-09-27",
+      "dates": [
+        "2010-09-20",
+        "2010-09-21",
+        "2010-09-22",
+        "2010-09-23",
+        "2010-09-24"
+      ],
+      "available_at": "2010-10-05T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20101004/",
+      "sha256": "fdff0ee3421f4f70784f7176e68eff8313e6a0df35f5e8c433a28239404d2950",
+      "last_modified": "Tue, 12 Oct 2010 20:16:17 GMT",
+      "bytes": 10346,
+      "release": "2010-10-04",
+      "dates": [
+        "2010-09-27",
+        "2010-09-28",
+        "2010-09-29",
+        "2010-09-30",
+        "2010-10-01"
+      ],
+      "available_at": "2010-10-13T04:00:00+00:00",
+      "lag_days": 8,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20101012/",
+      "sha256": "72e716a85d1faeeb9e7c7af3647038336535d5d182199fb99670446eac768aec",
+      "last_modified": "Mon, 18 Oct 2010 20:15:22 GMT",
+      "bytes": 10203,
+      "release": "2010-10-12",
+      "dates": [
+        "2010-10-04",
+        "2010-10-05",
+        "2010-10-06",
+        "2010-10-07",
+        "2010-10-08"
+      ],
+      "available_at": "2010-10-19T04:00:00+00:00",
+      "lag_days": 6,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20101018/",
+      "sha256": "f24610f8c815824a26b9e411e727dd3b86aa51f617c2c0c1ea81fbc47c46fa39",
+      "last_modified": "Mon, 25 Oct 2010 20:15:24 GMT",
+      "bytes": 10351,
+      "release": "2010-10-18",
+      "dates": [
+        "2010-10-11",
+        "2010-10-12",
+        "2010-10-13",
+        "2010-10-14",
+        "2010-10-15"
+      ],
+      "available_at": "2010-10-26T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 6
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20101025/",
+      "sha256": "d39f071b57a9ee9a8e3c283e15ea19df2b68846cfcd99bc1990ec48943fc487d",
+      "last_modified": "Mon, 01 Nov 2010 20:16:04 GMT",
+      "bytes": 10351,
+      "release": "2010-10-25",
+      "dates": [
+        "2010-10-18",
+        "2010-10-19",
+        "2010-10-20",
+        "2010-10-21",
+        "2010-10-22"
+      ],
+      "available_at": "2010-11-02T04:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20101108/",
+      "sha256": "034f316da330a962f584a4a0a77a62f3927748aa4f46fb22a26323b3cb4507e3",
+      "last_modified": "Mon, 15 Nov 2010 21:16:43 GMT",
+      "bytes": 10350,
+      "release": "2010-11-08",
+      "dates": [
+        "2010-11-01",
+        "2010-11-02",
+        "2010-11-03",
+        "2010-11-04",
+        "2010-11-05"
+      ],
+      "available_at": "2010-11-16T05:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20101115/",
+      "sha256": "a5b1a4d377979b0d65af1de1171c8707ee3c03bd3dde761fc8ed18619e4bfd9b",
+      "last_modified": "Mon, 22 Nov 2010 21:16:58 GMT",
+      "bytes": 10356,
+      "release": "2010-11-15",
+      "dates": [
+        "2010-11-08",
+        "2010-11-09",
+        "2010-11-10",
+        "2010-11-11",
+        "2010-11-12"
+      ],
+      "available_at": "2010-11-23T05:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20101122/",
+      "sha256": "16554f9a6b444b3847e2ff772090197dbe989a2398f922398452c6495cfc3298",
+      "last_modified": "Mon, 29 Nov 2010 21:16:22 GMT",
+      "bytes": 10356,
+      "release": "2010-11-22",
+      "dates": [
+        "2010-11-15",
+        "2010-11-16",
+        "2010-11-17",
+        "2010-11-18",
+        "2010-11-19"
+      ],
+      "available_at": "2010-11-30T05:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20101129/",
+      "sha256": "c943ff9efec98b46d461a7c9c9cb905a5a48430e2f0f7ab8f50e42777e74527c",
+      "last_modified": "Mon, 06 Dec 2010 21:16:46 GMT",
+      "bytes": 10356,
+      "release": "2010-11-29",
+      "dates": [
+        "2010-11-22",
+        "2010-11-23",
+        "2010-11-24",
+        "2010-11-25",
+        "2010-11-26"
+      ],
+      "available_at": "2010-12-07T05:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 6
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20101206/",
+      "sha256": "51bd52fade64dd4990bfe07e49780e843d1ffc263f26f8c7c49d370b5c153efa",
+      "last_modified": "Mon, 13 Dec 2010 21:16:13 GMT",
+      "bytes": 10351,
+      "release": "2010-12-06",
+      "dates": [
+        "2010-11-29",
+        "2010-11-30",
+        "2010-12-01",
+        "2010-12-02",
+        "2010-12-03"
+      ],
+      "available_at": "2010-12-14T05:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20101213/",
+      "sha256": "af5529ca0b677bf9fef43abcff660a2f2c13331cbb1f55f444c36e3279daa40d",
+      "last_modified": "Mon, 20 Dec 2010 21:16:50 GMT",
+      "bytes": 10356,
+      "release": "2010-12-13",
+      "dates": [
+        "2010-12-06",
+        "2010-12-07",
+        "2010-12-08",
+        "2010-12-09",
+        "2010-12-10"
+      ],
+      "available_at": "2010-12-21T05:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20101220/",
+      "sha256": "69f9c51daa66d4d4c757dcd739095ff6f508f5f187c65e53602d3c542b22fd17",
+      "last_modified": "Mon, 27 Dec 2010 22:05:51 GMT",
+      "bytes": 10356,
+      "release": "2010-12-20",
+      "dates": [
+        "2010-12-13",
+        "2010-12-14",
+        "2010-12-15",
+        "2010-12-16",
+        "2010-12-17"
+      ],
+      "available_at": "2010-12-28T05:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 0
+    },
+    {
+      "url": "https://www.federalreserve.gov/releases/h10/20101227/",
+      "sha256": "0210599e3c0bdf7bdd3dc3116927e435c10cb443a9cad7503942920db2309d7a",
+      "last_modified": "Mon, 03 Jan 2011 21:16:31 GMT",
+      "bytes": 9871,
+      "release": "2010-12-27",
+      "dates": [
+        "2010-12-20",
+        "2010-12-21",
+        "2010-12-22",
+        "2010-12-23",
+        "2010-12-24"
+      ],
+      "available_at": "2011-01-04T05:00:00+00:00",
+      "lag_days": 7,
+      "slots": 30,
+      "missing": 6
+    }
+  ]
+}
