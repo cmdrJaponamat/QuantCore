@@ -66,6 +66,11 @@ def reconcile(folder: Path, ddp_path: Path) -> dict:
     indexes = {pair: header.index(code) for pair, code in COLUMNS.items()}
     ddp = {row[0]: row for row in rows[6:]}
     mismatches = Counter()
+    by_pair = Counter()
+    by_observation_date = Counter()
+    missing_value_conflicts = 0
+    numeric_conflicts = 0
+    repeated_six_pair_days = []
     compared = missing = 0
     examples = []
     for entry in audit["manifest"]:
@@ -75,10 +80,23 @@ def reconcile(folder: Path, ddp_path: Path) -> dict:
         if hashlib.sha256(body).hexdigest() != entry["sha256"]:
             raise ValueError("source_checksum_mismatch")
         dates = tuple(date.fromisoformat(value) for value in entry["dates"])
-        for pair, (country, unit, direction) in PAIRS.items():
-            values = parse_release(
+        series_values = {
+            pair: parse_release(
                 body, release, dates, country=country, unit=unit, usd_per_currency=direction
             )
+            for pair, (country, unit, direction) in PAIRS.items()
+        }
+        for index in range(1, len(dates)):
+            if all(
+                series_values[pair][index] is not None
+                and series_values[pair][index] == series_values[pair][index - 1]
+                for pair in PAIRS
+            ):
+                repeated_six_pair_days.append(
+                    [entry["release"], dates[index - 1].isoformat(), dates[index].isoformat()]
+                )
+        for pair in PAIRS:
+            values = series_values[pair]
             for observed, value in zip(dates, values, strict=True):
                 row = ddp.get(observed.isoformat())
                 if row is None:
@@ -89,6 +107,12 @@ def reconcile(folder: Path, ddp_path: Path) -> dict:
                 compared += 1
                 if value != ddp_value:
                     mismatches[entry["release"]] += 1
+                    by_pair[pair] += 1
+                    by_observation_date[observed.isoformat()] += 1
+                    if value is None or ddp_value is None:
+                        missing_value_conflicts += 1
+                    else:
+                        numeric_conflicts += 1
                     if len(examples) < 10:
                         examples.append(
                             {
@@ -106,6 +130,11 @@ def reconcile(folder: Path, ddp_path: Path) -> dict:
         "absent_from_ddp": missing,
         "mismatches": sum(mismatches.values()),
         "mismatches_by_release": dict(mismatches),
+        "mismatches_by_pair": dict(by_pair),
+        "mismatches_by_observation_date": dict(by_observation_date),
+        "numeric_conflicts": numeric_conflicts,
+        "missing_value_conflicts": missing_value_conflicts,
+        "repeated_six_pair_days": repeated_six_pair_days,
         "examples": examples,
         "gate": "STOP" if mismatches or missing else "PASS",
     }
