@@ -1,6 +1,6 @@
 # TASK-048 — Market Data Sources Research
 
-**Статус — REVIEW.** [Дорожная карта](../ROADMAP.md#task-048) · [ADR-024](../decisions/ADR-024-ml-first-roadmap.md)
+**Статус — DONE.** Владелец принял исследование и расширенную матрицу. [Дорожная карта](../ROADMAP.md#task-048) · [ADR-024](../decisions/ADR-024-ml-first-roadmap.md)
 
 ## Результат
 
