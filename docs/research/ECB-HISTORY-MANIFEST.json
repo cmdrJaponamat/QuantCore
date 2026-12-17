@@ -1,0 +1,216 @@
+{
+  "source": "ECB EXR",
+  "mode": "RETROSPECTIVE_ONLY",
+  "point_in_time_eligible": false,
+  "policy_id": "ecb-own-exr-retrospective-20261217-v1",
+  "years": {
+    "2010": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+GBP+JPY+CHF+AUD+CAD+NZD+SEK.EUR.SP00.A",
+      "params": {
+        "startPeriod": "2010-01-01",
+        "endPeriod": "2010-12-31"
+      },
+      "sha256": "d49bf31275740f409100cf0a65f99b480d14d318e76688d44031c9c1c575aff7",
+      "bytes": 451486,
+      "received_at": "2026-12-17T18:45:03.409300+00:00",
+      "rows": 2088,
+      "first_date": "2010-01-01",
+      "last_date": "2010-12-31"
+    },
+    "2011": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+GBP+JPY+CHF+AUD+CAD+NZD+SEK.EUR.SP00.A",
+      "params": {
+        "startPeriod": "2011-01-01",
+        "endPeriod": "2011-12-31"
+      },
+      "sha256": "1f884c1228d6f7e375bbfbcf131f7d079b9279ad85fdb1122c31572ada7aa731",
+      "bytes": 449770,
+      "received_at": "2026-12-17T18:45:31.314189+00:00",
+      "rows": 2080,
+      "first_date": "2011-01-03",
+      "last_date": "2011-12-30"
+    },
+    "2012": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+GBP+JPY+CHF+AUD+CAD+NZD+SEK.EUR.SP00.A",
+      "params": {
+        "startPeriod": "2012-01-01",
+        "endPeriod": "2012-12-31"
+      },
+      "sha256": "d358ad8b14ae3b9ce5d8786805dd732fb3c114fd57726a65eb03572923b3f0b1",
+      "bytes": 447979,
+      "received_at": "2026-12-17T18:45:49.180291+00:00",
+      "rows": 2072,
+      "first_date": "2012-01-02",
+      "last_date": "2012-12-31"
+    },
+    "2013": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+GBP+JPY+CHF+AUD+CAD+NZD+SEK.EUR.SP00.A",
+      "params": {
+        "startPeriod": "2013-01-01",
+        "endPeriod": "2013-12-31"
+      },
+      "sha256": "82f4635a5e5c68f38fc32da99163a6147a12b765d9413ccdb2a65c1d6006e55a",
+      "bytes": 441294,
+      "received_at": "2026-12-17T18:46:07.771684+00:00",
+      "rows": 2040,
+      "first_date": "2013-01-02",
+      "last_date": "2013-12-31"
+    },
+    "2014": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+GBP+JPY+CHF+AUD+CAD+NZD+SEK.EUR.SP00.A",
+      "params": {
+        "startPeriod": "2014-01-01",
+        "endPeriod": "2014-12-31"
+      },
+      "sha256": "f86526c83a9016b4ce565458cc104e38d40063c9c6ed0649af2ac215464b57ea",
+      "bytes": 441298,
+      "received_at": "2026-12-17T18:47:09.996979+00:00",
+      "rows": 2040,
+      "first_date": "2014-01-02",
+      "last_date": "2014-12-31"
+    },
+    "2015": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+GBP+JPY+CHF+AUD+CAD+NZD+SEK.EUR.SP00.A",
+      "params": {
+        "startPeriod": "2015-01-01",
+        "endPeriod": "2015-12-31"
+      },
+      "sha256": "ce1848b1ddeb6b487d59f6dd56f04fc83f98ba534ec8e9f96380bf0047f76bb6",
+      "bytes": 442974,
+      "received_at": "2026-12-17T18:48:35.439036+00:00",
+      "rows": 2048,
+      "first_date": "2015-01-02",
+      "last_date": "2015-12-31"
+    },
+    "2016": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+GBP+JPY+CHF+AUD+CAD+NZD+SEK.EUR.SP00.A",
+      "params": {
+        "startPeriod": "2016-01-01",
+        "endPeriod": "2016-12-31"
+      },
+      "sha256": "5ffe83e1850b4ea7592610fa2faf9ffb91c92229b278592dd22bd4c92b476f37",
+      "bytes": 444832,
+      "received_at": "2026-12-17T18:48:44.003589+00:00",
+      "rows": 2056,
+      "first_date": "2016-01-04",
+      "last_date": "2016-12-30"
+    },
+    "2017": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+GBP+JPY+CHF+AUD+CAD+NZD+SEK.EUR.SP00.A",
+      "params": {
+        "startPeriod": "2017-01-01",
+        "endPeriod": "2017-12-31"
+      },
+      "sha256": "7ac13064f88093b543935d80a6685eca3e313f52cba9daa86549edf76f37cbae",
+      "bytes": 441811,
+      "received_at": "2026-12-17T18:49:06.056985+00:00",
+      "rows": 2040,
+      "first_date": "2017-01-02",
+      "last_date": "2017-12-29"
+    },
+    "2018": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+GBP+JPY+CHF+AUD+CAD+NZD+SEK.EUR.SP00.A",
+      "params": {
+        "startPeriod": "2018-01-01",
+        "endPeriod": "2018-12-31"
+      },
+      "sha256": "4274b5b93fbf08a246e1868a96edb23fb4f49dfb2d3390ec5fcfd080f1b376ee",
+      "bytes": 443669,
+      "received_at": "2026-12-17T18:49:15.660959+00:00",
+      "rows": 2040,
+      "first_date": "2018-01-02",
+      "last_date": "2018-12-31"
+    },
+    "2019": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+GBP+JPY+CHF+AUD+CAD+NZD+SEK.EUR.SP00.A",
+      "params": {
+        "startPeriod": "2019-01-01",
+        "endPeriod": "2019-12-31"
+      },
+      "sha256": "1c7986ac725a676ff42665c42bcd43c378b7257338f8b967324fab609ff60319",
+      "bytes": 443707,
+      "received_at": "2026-12-17T18:49:24.995452+00:00",
+      "rows": 2040,
+      "first_date": "2019-01-02",
+      "last_date": "2019-12-31"
+    },
+    "2020": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+GBP+JPY+CHF+AUD+CAD+NZD+SEK.EUR.SP00.A",
+      "params": {
+        "startPeriod": "2020-01-01",
+        "endPeriod": "2020-12-31"
+      },
+      "sha256": "0f99b9f659bf770af145f995175f603e948921b36ffad29a9d9747e14a0ff913",
+      "bytes": 447190,
+      "received_at": "2026-12-17T18:49:33.721814+00:00",
+      "rows": 2056,
+      "first_date": "2020-01-02",
+      "last_date": "2020-12-31"
+    },
+    "2021": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+GBP+JPY+CHF+AUD+CAD+NZD+SEK.EUR.SP00.A",
+      "params": {
+        "startPeriod": "2021-01-01",
+        "endPeriod": "2021-12-31"
+      },
+      "sha256": "2089f28c51b772a93446258c77947db6e46f1b4c515c1792dfb7e5632a30f52e",
+      "bytes": 448910,
+      "received_at": "2026-12-17T18:49:42.965006+00:00",
+      "rows": 2064,
+      "first_date": "2021-01-04",
+      "last_date": "2021-12-31"
+    },
+    "2022": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+GBP+JPY+CHF+AUD+CAD+NZD+SEK.EUR.SP00.A",
+      "params": {
+        "startPeriod": "2022-01-01",
+        "endPeriod": "2022-12-31"
+      },
+      "sha256": "b32145f3f7759a8004171d12ce6debf1a83848e02a34cbe243050a99035b6aea",
+      "bytes": 447217,
+      "received_at": "2026-12-17T18:49:52.402156+00:00",
+      "rows": 2056,
+      "first_date": "2022-01-03",
+      "last_date": "2022-12-30"
+    },
+    "2023": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+GBP+JPY+CHF+AUD+CAD+NZD+SEK.EUR.SP00.A",
+      "params": {
+        "startPeriod": "2023-01-01",
+        "endPeriod": "2023-12-31"
+      },
+      "sha256": "8e6b4251ecd64d7c83592ca73b1cd53c49ee5747d15207b67245417553e1c243",
+      "bytes": 443660,
+      "received_at": "2026-12-17T18:50:00.174892+00:00",
+      "rows": 2040,
+      "first_date": "2023-01-02",
+      "last_date": "2023-12-29"
+    },
+    "2024": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+GBP+JPY+CHF+AUD+CAD+NZD+SEK.EUR.SP00.A",
+      "params": {
+        "startPeriod": "2024-01-01",
+        "endPeriod": "2024-12-31"
+      },
+      "sha256": "016cbd025d57087810fe8c0ad388019fbda7a22af3300d922b579fd2848ca30d",
+      "bytes": 445404,
+      "received_at": "2026-12-17T18:50:08.686673+00:00",
+      "rows": 2048,
+      "first_date": "2024-01-02",
+      "last_date": "2024-12-31"
+    },
+    "2025": {
+      "url": "https://data-api.ecb.europa.eu/service/data/EXR/D.USD+GBP+JPY+CHF+AUD+CAD+NZD+SEK.EUR.SP00.A",
+      "params": {
+        "startPeriod": "2025-01-01",
+        "endPeriod": "2025-12-31"
+      },
+      "sha256": "780d3eeafeaab9970bb4331b8a03141b3d6d0092ebb6167addfd36cb4cacaeb2",
+      "bytes": 443537,
+      "received_at": "2026-12-17T18:50:15.860122+00:00",
+      "rows": 2040,
+      "first_date": "2025-01-02",
+      "last_date": "2025-12-31"
+    }
+  }
+}

@@ -1,6 +1,7 @@
 # Alternative Historical Data Acquisition
 
-**Статус — REVIEW.** Historical Data Validation & Workspace Portability принята.
+**Статус — DONE.** Владелец принял результат; следующий этап —
+[ECB Historical Dataset Expansion](ECB-HISTORICAL-DATASET-EXPANSION.md).
 [Сравнительная матрица и пилот](../research/ALTERNATIVE-HISTORICAL-DATA.md).
 
 Проверены альтернативы для FX, crypto, акций, индексов, облигаций и сырья, в том числе
