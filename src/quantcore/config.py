@@ -9,6 +9,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from quantcore.observability.models import OperationalSettings
 from quantcore.quality.models import QualitySettings
 
+DEFAULT_RAW_MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+
 Locale = Annotated[str, StringConstraints(pattern=r"^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{2,8})*$")]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
@@ -46,6 +48,7 @@ class Settings(BaseSettings):
     backfill_request_budget: PositiveInt = 16
     retention_batch_size: PositiveInt = 1000
     retention_raw_dir: Path | None = None
+    raw_max_uncompressed_bytes: PositiveInt = DEFAULT_RAW_MAX_UNCOMPRESSED_BYTES
     retention_exports_dir: Path | None = None
 
     @field_validator("data_dir", "config_dir", mode="before")

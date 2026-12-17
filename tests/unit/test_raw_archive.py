@@ -109,3 +109,41 @@ def test_archive_blocks_path_traversal_and_symlinks(tmp_path: Path) -> None:
     with pytest.raises(StorageError):
         archive.read(receipt.archive_id)
     assert outside.read_bytes() == b"external"
+
+
+def test_archive_rejects_oversized_envelope_before_parsing(tmp_path, monkeypatch):
+    from quantcore.storage import raw
+
+    root = tmp_path / "bronze"
+    archive = RawArchive(root, clock=lambda: ORIGIN + timedelta(minutes=5))
+    receipt = archive.save(_with_raw(b'{"rows":"' + b"x" * 2048 + b'"}'))
+
+    def reject_parse(*args, **kwargs):
+        pytest.fail("payload over the configured budget reached the parser")
+
+    original_read = raw.gzip.GzipFile.read
+    read_sizes = []
+
+    def track_read(file, size=-1):
+        read_sizes.append(size)
+        return original_read(file, size)
+
+    archive = RawArchive(
+        root, clock=lambda: ORIGIN + timedelta(minutes=5), max_uncompressed_bytes=1024
+    )
+    monkeypatch.setattr(raw.gzip.GzipFile, "read", track_read)
+    monkeypatch.setattr(raw._RawEnvelope, "model_validate_json", reject_parse)
+    with pytest.raises(StorageError):
+        archive.read(receipt.archive_id)
+
+    assert read_sizes == [1025]
+
+
+def test_archive_refuses_to_write_an_envelope_it_cannot_read(tmp_path):
+    root = tmp_path / "bronze"
+    archive = RawArchive(
+        root, clock=lambda: ORIGIN + timedelta(minutes=5), max_uncompressed_bytes=256
+    )
+    with pytest.raises(StorageError, match="лимит"):
+        archive.save(_with_raw())
+    assert not list(root.glob("*.json.gz"))

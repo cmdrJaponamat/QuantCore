@@ -92,7 +92,22 @@ def test_normal_sequence_jump_invalid_record_and_continuation(tmp_path):
                 (saved,) = storage.read_quality(response_id=report.source_response_id)
                 assert QualityCode.STATISTICAL_DEVIATION in codes(saved)
                 assert any(f.observation_revision == 1 for f in saved.findings if f.observation_id)
-                assert "300" not in repr(saved.findings)
+                assert all(
+                    set(finding.model_dump())
+                    == {
+                        "finding_id",
+                        "rule",
+                        "rule_version",
+                        "dimension",
+                        "severity",
+                        "code",
+                        "observation_id",
+                        "observation_revision",
+                        "observation_at",
+                        "count",
+                    }
+                    for finding in saved.findings
+                )
             elif index == 7:
                 assert report.status == CollectionStatus.FAILED
                 assert report.quality.decision == QualityDecision.REJECTED
@@ -393,3 +408,39 @@ def test_backfill_counts_observations_with_statistical_warnings(tmp_path, monkey
         assert any(
             QualityCode.STATISTICAL_DEVIATION in codes(item) for item in storage.read_quality()
         )
+
+
+def test_capacity_limits_statistical_coverage_without_dropping_the_snapshot():
+    now = START + timedelta(seconds=1)
+    count = QualitySettings().max_series + 1
+
+    class LargeFeed(Feed):
+        def fetch_snapshot(self, spec):
+            payload = super().fetch_snapshot(spec)
+            rows = tuple(
+                payload.observations[0].model_copy(
+                    update={
+                        "instrument_id": f"item-{index}",
+                        "source_instrument_mapping_id": f"map-{index}",
+                    }
+                )
+                for index in range(count)
+            )
+            return payload.model_copy(
+                update={
+                    "catalog": None,
+                    "observations": rows,
+                    "response": payload.response.model_copy(update={"records_received": count}),
+                }
+            )
+
+    quality = QualityEngine()
+    feed = LargeFeed(observed_at=START)
+    report = Collector(feed, clock=lambda: now, quality=quality).collect(
+        _request(feed, persist=False)
+    )
+    assert report.status == CollectionStatus.SUCCESS
+    assert report.quality.accepted == count
+    assert report.quality.findings_by_rule
+    assert QualityCode.INSUFFICIENT_HISTORY in codes(report.quality)
+    assert len(quality._history) == count - 1

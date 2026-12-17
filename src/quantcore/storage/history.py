@@ -147,7 +147,7 @@ def read_history_rows(
                 WHERE {" AND ".join(filters)}
                 QUALIFY row_number() OVER (PARTITION BY history_id ORDER BY revision DESC) = 1
             )
-            SELECT h.observation_json, r.provenance_json, p.policy_json,
+            SELECT h.history_id, h.observation_json, r.provenance_json, p.policy_json,
                    r.ingested_at, h.available_at, h.expires_at
             FROM visible h
             JOIN source_responses r
@@ -159,6 +159,7 @@ def read_history_rows(
     ).fetchall()
     return tuple(
         StoredHistory(
+            observation_id=key,
             observation=HistoricalPriceObservation.model_validate_json(observation),
             provenance=DataProvenance.model_validate_json(provenance),
             usage_policy=DataUsagePolicy.model_validate_json(policy),
@@ -166,5 +167,5 @@ def read_history_rows(
             available_at=available,
             expires_at=expiry,
         )
-        for observation, provenance, policy, ingested, available, expiry in rows
+        for key, observation, provenance, policy, ingested, available, expiry in rows
     )

@@ -133,3 +133,22 @@ def test_module_reports_invalid_configuration_without_input(
     assert "QUANTCORE_LOG_LEVEL" in result.stderr
     assert invalid_value not in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_shared_market_models_do_not_require_server_platform_modules():
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.modules['fcntl'] = None; "
+            "from quantcore.core import bars, models; "
+            "assert not any(k.startswith('quantcore.storage') for k in sys.modules)",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

@@ -153,6 +153,7 @@ def _delete_records(db: DuckDBPyConnection, now: datetime, batch: int) -> int:
         ("market_offer_observations", "expired_snapshots", _KEY),
         ("market_snapshots", "expired_snapshots", _KEY),
         ("bar_deliveries", "expired_bars", "bar_id, revision"),
+        ("verified_bar_versions", "expired_bars", "bar_id, revision"),
         ("market_bars", "expired_bars", "bar_id, revision"),
         ("history_deliveries", "expired_history", "history_id, revision"),
         ("market_offer_history", "expired_history", "history_id, revision"),
@@ -165,7 +166,8 @@ def _delete_records(db: DuckDBPyConnection, now: datetime, batch: int) -> int:
                DELETE FROM {table} WHERE ({key}) IN (SELECT {key} FROM batch)""",
             {"cutoff": now, "batch_size": batch},
         ).fetchone()
-        deleted += result[0]
+        if table != "verified_bar_versions":
+            deleted += result[0]
 
     db.execute(
         f"""CREATE TEMP TABLE retention_response_batch AS
@@ -238,14 +240,7 @@ def _raw_plan(
     linked = db.execute(
         f"""{_EXPIRED}
         SELECT r.archive_id, min(r.cutoff) FROM expired_responses r
-        WHERE r.archive_id IS NOT NULL AND NOT EXISTS (
-            SELECT 1 FROM source_responses live
-            WHERE json_extract_string(live.response_json, '$.bronze_archive_id') = r.archive_id
-              AND NOT EXISTS (
-                  SELECT 1 FROM expired_responses e
-                  WHERE (e.source_id, e.response_id) = (live.source_id, live.response_id)
-              )
-        ) GROUP BY r.archive_id
+        WHERE r.archive_id IS NOT NULL GROUP BY r.archive_id
         """,
         {"cutoff": now},
     ).fetchall()

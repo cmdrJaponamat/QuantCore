@@ -25,7 +25,14 @@ from quantcore.adapters.synthetic import SyntheticAdapter
 from quantcore.collector.collector import Collector
 from quantcore.collector.errors import ErrorCategory
 from quantcore.collector.models import CollectionMode, CollectionRequest, CollectionStatus
-from quantcore.core.bars import BarInput, MarketBar, PriceSemantics, StandardPriceMetric
+from quantcore.core.bars import (
+    BarInput,
+    BarInputKind,
+    BarOrigin,
+    MarketBar,
+    PriceSemantics,
+    StandardPriceMetric,
+)
 from quantcore.core.enums import (
     Completeness,
     DataPermission,
@@ -507,9 +514,20 @@ def synthetic_series(feed, symbol, **updates):
     )
 
 
+def bar_input(bar, policy):
+    return BarInput(
+        observation_id=bar.observation_id,
+        revision=bar.revision,
+        provenance=bar.provenance,
+        available_at=bar.available_at,
+        usage_policy=policy,
+    )
+
+
 def test_independent_price_series_and_exact_parquet(tmp_path, market):
     crypto, _, times = market
     feed = SyntheticBars(crypto)
+    feed.policy = feed.policy.model_copy(update={"derived_data_allowed": DataPermission.ALLOWED})
     times[0] = OPEN + HOUR
     trade = synthetic_series(feed, "BTC/USD", volume=Decimal("1e-18"))
     zero = synthetic_series(feed, "ETH/EUR", volume=Decimal(0))
@@ -654,16 +672,22 @@ def test_derived_bar_inherits_input_permissions_and_expiry(monkeypatch, tmp_path
     feed = SyntheticBars(crypto)
     original = feed.fetch_bars(request(feed))
     feed.policy = feed.policy.model_copy(update={"derived_data_allowed": DataPermission.ALLOWED})
-    upstream = original.usage_policy.model_copy(
-        update={
+    upstream = original.usage_policy.__class__.model_validate(
+        {
+            **original.usage_policy.model_dump(),
             "usage_policy_id": "permitted-input",
+            "verification_status": "VERIFIED",
+            "verified_at": times[0],
             "derived_data_allowed": DataPermission.ALLOWED,
             "export_allowed": DataPermission.PROHIBITED,
         }
     )
-    origin = original.provenance.model_copy(update={"usage_policy_id": upstream.usage_policy_id})
+    origin = original.provenance.model_copy(
+        update={"usage_policy_id": upstream.usage_policy_id, "response_id": "permitted-input"}
+    )
     input_ref = BarInput(
         observation_id="observed-price-1",
+        kind=BarInputKind.EXTERNAL,
         revision=2,
         provenance=origin,
         available_at=origin.received_at,
@@ -688,7 +712,9 @@ def test_derived_bar_inherits_input_permissions_and_expiry(monkeypatch, tmp_path
         return input_ref.model_copy(
             update={
                 "usage_policy": policy,
-                "provenance": origin.model_copy(update={"usage_policy_id": key}),
+                "provenance": origin.model_copy(
+                    update={"usage_policy_id": key, "response_id": key}
+                ),
             }
         )
 
@@ -698,6 +724,13 @@ def test_derived_bar_inherits_input_permissions_and_expiry(monkeypatch, tmp_path
     limited = derived(with_policy("bounded-input", allowed_retention_period=HOUR))
     path = tmp_path / "export.parquet"
     with DuckDBStorage(tmp_path / "derived.db", clock=lambda: times[0]) as storage:
+        with pytest.raises(StoragePolicyError, match="не зарегистрировано"):
+            storage.save_bars(allowed)
+        storage.register_external_bar_input(allowed.observations[0].inputs[0])
+        storage.register_external_bar_input(input_ref)
+        storage.register_external_bar_input(input_ref)
+        with pytest.raises(StoragePolicyError):
+            storage.register_external_bar_input(limited.observations[0].inputs[0])
         assert storage.save_bars(allowed).observations_written == 1
         assert storage.export_bars_parquet(path) == 1
         with duckdb.connect() as verify:
@@ -727,7 +760,16 @@ def test_derived_bar_inherits_input_permissions_and_expiry(monkeypatch, tmp_path
             assert rejected.status == CollectionStatus.POLICY_BLOCKED
         assert storage.save_bars(restricted).new_revisions == 1
         (bar,) = storage.read_bars()
-        assert bar.inputs == (input_ref,)
+        assert bar.inputs == (input_ref,) and bar.calculation_origin == BarOrigin.QUANTCORE
+        nested = derived(bar_input(bar, feed.policy))
+        # Isolate the next hop in a new series so that it does not depend on its own identity.
+        nested_bar = nested.observations[0].model_copy(update={"aggregation_method": "nested"})
+        nested = nested.model_copy(update={"observations": (nested_bar,)})
+        assert storage.save_bars(nested).observations_written == 1
+        with pytest.raises(StoragePolicyError):
+            storage.export_bars_parquet(
+                tmp_path / "nested-blocked.parquet", BarFilter(aggregation_method="nested")
+            )
         with pytest.raises(StoragePolicyError):
             storage.export_bars_parquet(tmp_path / "blocked.parquet")
         assert not (tmp_path / "blocked.parquet").exists()
@@ -749,13 +791,14 @@ def test_registered_bar_input_cannot_be_relabelled_with_a_permissive_policy(tmp_
                 "derived_data_allowed": DataPermission.ALLOWED,
             }
         )
-        item = BarInput(
-            observation_id="registered-input",
-            provenance=original.provenance.model_copy(
-                update={"usage_policy_id": feed.policy.usage_policy_id}
-            ),
-            available_at=original.provenance.received_at,
-            usage_policy=feed.policy,
+        (stored,) = storage.read_bars()
+        item = bar_input(stored, original.usage_policy).model_copy(
+            update={
+                "provenance": stored.provenance.model_copy(
+                    update={"usage_policy_id": feed.policy.usage_policy_id}
+                ),
+                "usage_policy": feed.policy,
+            }
         )
         derived = synthetic_series(
             feed,
@@ -958,15 +1001,11 @@ def test_bar_retention_revisions_and_inherited_response_deadline(tmp_path, marke
         tmp_path / "bars.db", clock=lambda: times[0], allow_bounded_bars=True
     ) as storage:
         storage.save_bars(first)
+        (stored_first,) = storage.read_bars()
         times[0] += timedelta(minutes=10)
         exchange.rows = [row(close="1300")]
         assert storage.save_bars(feed.fetch_bars(request(feed))).new_revisions == 1
-        upstream = BarInput(
-            observation_id="observed-raw-input",
-            provenance=first.provenance,
-            available_at=first.provenance.received_at,
-            usage_policy=feed.policy,
-        )
+        upstream = bar_input(stored_first, first.usage_policy)
         feed.policy = feed.policy.model_copy(
             update={"usage_policy_id": "unbounded-derived-output", "allowed_retention_period": None}
         )
@@ -1009,12 +1048,8 @@ def test_late_upstream_bound_hides_managed_export(tmp_path, market):
     ) as storage:
         first = feed.fetch_bars(request(feed))
         storage.save_bars(first)
-        upstream = BarInput(
-            observation_id="upstream-version",
-            provenance=first.provenance,
-            available_at=first.provenance.received_at,
-            usage_policy=first.usage_policy,
-        )
+        (stored_first,) = storage.read_bars()
+        upstream = bar_input(stored_first, first.usage_policy)
         derived = synthetic_series(
             feed,
             "ITEM/COPPER",
@@ -1027,12 +1062,8 @@ def test_late_upstream_bound_hides_managed_export(tmp_path, market):
             inputs=(upstream,),
         )
         storage.save_bars(derived)
-        next_hop = BarInput(
-            observation_id="derived-version",
-            provenance=derived.provenance,
-            available_at=derived.provenance.received_at,
-            usage_policy=derived.usage_policy,
-        )
+        (stored_derived,) = storage.read_bars(BarFilter(price_semantics=PriceSemantics.OFFER_BASED))
+        next_hop = bar_input(stored_derived, derived.usage_policy)
         transitive = synthetic_series(
             feed,
             "OTHER-ITEM/COPPER",
@@ -1569,3 +1600,190 @@ def test_scheduled_auction_trade_bars_retry_and_retention_share_duckdb(
                 indent=2,
             )
         )
+
+
+@pytest.mark.parametrize("with_input", [False, True])
+def test_unverified_aggregation_cannot_be_stored(tmp_path, market, with_input):
+    crypto, _, times = market
+    feed = SyntheticBars(crypto)
+    feed.policy = feed.policy.model_copy(
+        update={
+            "derived_data_allowed": DataPermission.ALLOWED if with_input else DataPermission.UNKNOWN
+        }
+    )
+    unregistered = feed.fetch_bars(request(feed))
+    inputs = (
+        (
+            BarInput(
+                observation_id="unregistered",
+                revision=1,
+                provenance=unregistered.provenance,
+                available_at=unregistered.provenance.received_at,
+                usage_policy=feed.policy,
+            ),
+        )
+        if with_input
+        else ()
+    )
+    result = synthetic_series(
+        feed,
+        SYMBOL,
+        aggregation_method="observed-ohlc",
+        aggregation_version="1",
+        inputs=inputs,
+    )
+    with DuckDBStorage(tmp_path / "policy.duckdb", clock=lambda: times[0]) as storage:
+        with pytest.raises(StoragePolicyError):
+            storage.save_bars(result)
+        assert not storage.read_bars()
+
+
+@pytest.mark.parametrize("forgery", ["observation", "revision", "provenance", "availability"])
+def test_derived_bar_checks_the_exact_stored_input(tmp_path, market, forgery):
+    crypto, _, times = market
+    feed = SyntheticBars(crypto)
+    feed.policy = feed.policy.model_copy(update={"derived_data_allowed": DataPermission.ALLOWED})
+    raw = feed.fetch_bars(request(feed))
+    with DuckDBStorage(tmp_path / "inputs.duckdb", clock=lambda: times[0]) as storage:
+        storage.save_bars(raw)
+        (stored,) = storage.read_bars()
+        candidate = bar_input(stored, feed.policy)
+        update = {
+            "observation": {"observation_id": "not-in-delivery"},
+            "revision": {"revision": 2},
+            "provenance": {"provenance": stored.provenance.model_copy(update={"run_id": "fake"})},
+            "availability": {"available_at": stored.available_at + timedelta(seconds=1)},
+        }[forgery]
+        times[0] += timedelta(seconds=2)
+        result = synthetic_series(
+            feed,
+            "OTHER/USD",
+            origin=BarOrigin.QUANTCORE,
+            aggregation_method="observed-ohlc",
+            aggregation_version="1",
+            inputs=(candidate.model_copy(update=update),),
+        )
+        with pytest.raises(StoragePolicyError):
+            storage.save_bars(result)
+        assert storage.read_bars() == (stored,)
+
+
+def test_quantcore_origin_requires_lineage_and_provider_keeps_its_origin(market):
+    feed = SyntheticBars(market[0])
+    with pytest.raises(ValidationError, match="агрегации"):
+        synthetic_series(feed, SYMBOL, origin=BarOrigin.QUANTCORE)
+    bar = synthetic_series(
+        feed, SYMBOL, origin=BarOrigin.EXTERNAL, aggregation_method="provider-ohlc"
+    ).observations[0]
+    assert bar.calculation_origin == BarOrigin.EXTERNAL and bar.requires_derived_permission
+
+
+def test_v6_aggregation_requires_reverification_after_upgrade(tmp_path, market):
+    crypto, _, times = market
+    feed = SyntheticBars(crypto)
+    feed.policy = feed.policy.model_copy(update={"derived_data_allowed": DataPermission.ALLOWED})
+    ordinary = feed.fetch_bars(request(feed))
+    aggregate = synthetic_series(feed, SYMBOL, aggregation_method="provider")
+    path = tmp_path / "v6.duckdb"
+    with DuckDBStorage(path, clock=lambda: times[0]) as storage:
+        storage.save_bars(ordinary)
+        storage.save_bars(aggregate)
+    with duckdb.connect(str(path)) as db:
+        db.execute("DROP TABLE verified_bar_versions; DROP TABLE verified_external_bar_inputs")
+        db.execute("UPDATE schema_metadata SET version = 6")
+    with DuckDBStorage(path, clock=lambda: times[0]) as storage:
+        (ordinary_stored,) = storage.read_bars()
+        assert ordinary_stored.aggregation_method is None
+        assert storage.export_bars_parquet(tmp_path / "valid.parquet") == 1
+        assert storage.save_bars(aggregate).delivery_replayed
+        assert len(storage.read_bars()) == 2
+
+
+def test_offer_and_history_inputs_resolve_through_silver(tmp_path, market):
+    from quantcore.adapters.base import HistoryRequest
+    from quantcore.adapters.synthetic import SyntheticHistoryAdapter
+
+    crypto, _, times = market
+    output = SyntheticBars(crypto)
+    output.policy = output.policy.model_copy(
+        update={"derived_data_allowed": DataPermission.ALLOWED}
+    )
+    auction = SyntheticHistoryAdapter(observed_at=times[0] - timedelta(seconds=2))
+    snapshot = auction.fetch_snapshot(SnapshotRequest(market=auction.market_mapping))
+    history = auction.fetch_history(
+        HistoryRequest(
+            market=auction.market_mapping,
+            instrument=snapshot.catalog.mappings[0],
+            resolution=Resolution.HOURLY,
+            period_start=OPEN - 2 * HOUR,
+            period_end=OPEN - HOUR,
+        )
+    )
+    with DuckDBStorage(tmp_path / "both.duckdb", clock=lambda: times[0]) as storage:
+        storage.save_snapshot(snapshot)
+        storage.save_history(history)
+        (stored_snapshot,) = storage.list_snapshots()
+        (stored_history,) = storage.read_history()
+        quote = BarInput(
+            observation_id=snapshot.observations[0].source_instrument_mapping_id,
+            revision=stored_snapshot.snapshot.revision,
+            provenance=stored_snapshot.provenance,
+            available_at=stored_snapshot.available_at,
+            usage_policy=stored_snapshot.usage_policy,
+            kind=BarInputKind.OFFER,
+        )
+        past = BarInput(
+            observation_id=stored_history.observation_id,
+            revision=stored_history.observation.revision,
+            provenance=stored_history.provenance,
+            available_at=stored_history.available_at,
+            usage_policy=stored_history.usage_policy,
+            kind=BarInputKind.OFFER_HISTORY,
+        )
+        result = synthetic_series(
+            output,
+            SYMBOL,
+            aggregation_method="observed-ohlc",
+            aggregation_version="1",
+            inputs=(quote, past),
+        )
+        assert storage.save_bars(result).observations_written == 1
+
+
+def test_local_derivation_cannot_bypass_silver_through_bronze(tmp_path, market):
+    from quantcore.storage.raw import RawArchive
+
+    crypto, _, times = market
+    feed = SyntheticBars(crypto)
+    feed.policy = feed.policy.model_copy(
+        update={
+            "raw_storage_allowed": DataPermission.ALLOWED,
+            "derived_data_allowed": DataPermission.ALLOWED,
+        }
+    )
+    unregistered = feed.fetch_bars(request(feed))
+    result = synthetic_series(
+        feed,
+        SYMBOL,
+        aggregation_method="observed-ohlc",
+        aggregation_version="1",
+        inputs=(
+            BarInput(
+                observation_id="unregistered",
+                revision=1,
+                provenance=unregistered.provenance,
+                available_at=unregistered.provenance.received_at,
+                usage_policy=feed.policy,
+            ),
+        ),
+    )
+    root = tmp_path / "bronze"
+    archive = RawArchive(root, clock=lambda: times[0])
+    result = result.model_copy(
+        update={
+            "response": result.response.model_copy(update={"raw_body": b'{"test":"synthetic"}'})
+        }
+    )
+    with pytest.raises(StoragePolicyError, match="Silver"):
+        archive.save(result)
+    assert not root.exists()

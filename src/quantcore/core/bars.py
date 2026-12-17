@@ -39,10 +39,25 @@ def aligned(time: datetime, timeframe: Resolution) -> bool:
     return timeframe in BAR_PERIODS and (time - _EPOCH) % BAR_PERIODS[timeframe] == timedelta(0)
 
 
+class BarInputKind(StrEnum):
+    MARKET_BAR = "MARKET_BAR"
+    OFFER = "OFFER"
+    OFFER_HISTORY = "OFFER_HISTORY"
+    EXTERNAL = "EXTERNAL"
+
+
+class BarOrigin(StrEnum):
+    EXTERNAL = "EXTERNAL"
+    QUANTCORE = "QUANTCORE"
+
+
 class BarInput(DomainModel):
     """Stable reference, availability and applicable policy for a contributing observation."""
 
     observation_id: Id
+    kind: BarInputKind = Field(
+        default=BarInputKind.MARKET_BAR, exclude_if=lambda value: value == BarInputKind.MARKET_BAR
+    )
     revision: Revision | None = None
     provenance: DataProvenance
     available_at: Instant
@@ -91,7 +106,17 @@ class MarketBar(DomainModel):
     coverage: Amount | None = Field(default=None, le=1)
     completeness: Completeness = Completeness.UNKNOWN
     inputs: tuple[BarInput, ...] = ()
+    origin: BarOrigin | None = Field(default=None, exclude=True)
+    observation_id: Id | None = Field(default=None, exclude=True)
     expires_at: Instant | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @property
+    def calculation_origin(self) -> BarOrigin:
+        return BarOrigin.QUANTCORE if self.inputs else BarOrigin.EXTERNAL
+
+    @property
+    def requires_derived_permission(self) -> bool:
+        return bool(self.inputs or self.aggregation_method is not None)
 
     @property
     def series_dimensions(self) -> tuple:
@@ -143,9 +168,21 @@ class MarketBar(DomainModel):
         if self.volume is not None and self.volume_unit is None:
             raise ValueError("подтверждённому торговому объёму нужна единица измерения")
         if (
-            (self.aggregation_version is not None and self.aggregation_method is None)
+            (self.origin is not None and self.origin != self.calculation_origin)
+            or (self.aggregation_version is not None and self.aggregation_method is None)
             or (self.inputs and not (self.aggregation_method and self.aggregation_version))
-            or len({(i.provenance.source_id, i.observation_id, i.revision) for i in self.inputs})
+            or len(
+                {
+                    (
+                        i.kind,
+                        i.provenance.source_id,
+                        i.provenance.response_id,
+                        i.observation_id,
+                        i.revision,
+                    )
+                    for i in self.inputs
+                }
+            )
             != len(self.inputs)
         ):
             raise ValueError("несогласованные метаданные агрегации")

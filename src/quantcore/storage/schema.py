@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from quantcore.storage.base import StoragePrecisionError
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 PRECISION = 38
 SCALE = 18
 DECIMAL_TYPE = f"DECIMAL({PRECISION}, {SCALE})"
@@ -244,5 +244,21 @@ CREATE TABLE IF NOT EXISTS quality_assessments (
     expires_at TIMESTAMPTZ,
     dependencies VARCHAR[] NOT NULL,
     report_json JSON NOT NULL
+);
+"""
+
+BAR_LINEAGE_DDL = """
+CREATE TABLE IF NOT EXISTS verified_external_bar_inputs (
+    source_id VARCHAR NOT NULL,
+    response_id VARCHAR NOT NULL,
+    observation_id VARCHAR NOT NULL,
+    revision BIGINT NOT NULL CHECK (revision > 0),
+    input_json JSON NOT NULL,
+    PRIMARY KEY (source_id, response_id, observation_id, revision)
+);
+CREATE TABLE IF NOT EXISTS verified_bar_versions (
+    bar_id VARCHAR NOT NULL,
+    revision BIGINT NOT NULL,
+    PRIMARY KEY (bar_id, revision)
 );
 """

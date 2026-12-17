@@ -193,4 +193,9 @@ def retention(
             storage.open_existing_for_plan()
         else:
             storage.initialize()
-        return storage.retain(mode, options=options, raw=RawArchive(raw_root) if raw_root else None)
+        raw = (
+            RawArchive(raw_root, max_uncompressed_bytes=settings.raw_max_uncompressed_bytes)
+            if raw_root
+            else None
+        )
+        return storage.retain(mode, options=options, raw=raw)

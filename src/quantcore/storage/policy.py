@@ -96,7 +96,9 @@ def authorize_derivation(
     retention_started_at: datetime | None = None,
 ) -> datetime | None:
     inputs = [item for bar in bars for item in bar.inputs]
-    if not inputs:
+    if any(bar.origin is not None and bar.origin != bar.calculation_origin for bar in bars):
+        raise StoragePolicyError("Происхождение агрегации не подтверждено входами.")
+    if not any(bar.requires_derived_permission for bar in bars):
         return None
     required = (StoragePermission.DERIVED, *permissions)
     deadlines = [

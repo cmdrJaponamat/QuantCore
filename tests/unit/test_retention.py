@@ -265,3 +265,48 @@ def test_v3_migration_preserves_rows_and_finite_deadlines(tmp_path):
         now[0] = START + 4 * HOUR
         assert storage.retain(RetentionMode.EXECUTE).deleted_records == 5
         assert storage.get_storage_stats().deliveries == 0
+
+
+def test_managed_bronze_honors_tightened_silver_deadline(tmp_path):
+    now = [START + HOUR + timedelta(seconds=1)]
+    raw = RawArchive(tmp_path / "bronze", clock=lambda: now[0])
+    original = snapshot(tag="original-raw", raw=True)
+    receipt = raw.save(original)
+    linked = original.model_copy(
+        update={
+            "response": original.response.model_copy(
+                update={"bronze_archive_id": receipt.archive_id}
+            )
+        }
+    )
+    with DuckDBStorage(tmp_path / "market.db", clock=lambda: now[0]) as storage:
+        with pytest.raises(StoragePolicyError):
+            storage.read_raw(raw, receipt.archive_id)
+        storage.save_snapshot(linked)
+        assert storage.read_raw(raw, receipt.archive_id)[1] == original.response.raw_body
+
+        other = snapshot(1, tag="shared-raw", raw=True)
+        assert raw.save(other).archive_id == receipt.archive_id
+        storage.save_snapshot(
+            other.model_copy(
+                update={
+                    "response": other.response.model_copy(
+                        update={"bronze_archive_id": receipt.archive_id}
+                    )
+                }
+            )
+        )
+        tighter = snapshot(ttl=2 * HOUR, event=True, tag="tightened")
+        storage.save_snapshot(tighter)
+        assert storage.read_raw(raw, receipt.archive_id)[0].expires_at == START + 2 * HOUR
+        now[0] = START + 2 * HOUR
+        assert storage.read_observations(StorageFilter(end=START + HOUR)) == ()
+        # The standalone file view cannot see the policy tightened by Silver.
+        assert raw.read(receipt.archive_id)[0].expires_at is None
+        with pytest.raises(StoragePolicyError):
+            storage.read_raw(raw, receipt.archive_id)
+
+        cleanup = storage.retain(RetentionMode.EXECUTE, raw=raw)
+        assert cleanup.deleted_files == 1
+        assert cleanup.status == RetentionStatus.COMPLETE
+        assert len(storage.read_observations()) == 3

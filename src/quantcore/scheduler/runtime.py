@@ -46,7 +46,11 @@ def bind_jobs(
 ) -> dict[str, JobExecutor]:
     storage = DuckDBStorage(config.storage_path, managed_exports_root=config.exports_root)
     resources.callback(storage.close)
-    raw = RawArchive(config.raw_root) if config.raw_root is not None else None
+    raw = (
+        RawArchive(config.raw_root, max_uncompressed_bytes=settings.raw_max_uncompressed_bytes)
+        if config.raw_root is not None
+        else None
+    )
     result = {}
     collection_scopes = set()
     for job in config.scheduler.jobs:

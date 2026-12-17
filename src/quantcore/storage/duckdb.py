@@ -20,7 +20,8 @@ from quantcore.adapters.base import (
     MarketBarResult,
     SnapshotResult,
 )
-from quantcore.core.bars import MarketBar
+from quantcore.core.bars import BarInput, BarInputKind, MarketBar
+from quantcore.core.enums import VerificationStatus
 from quantcore.core.models import (
     DataProvenance,
     DataQualityIssue,
@@ -37,6 +38,7 @@ from quantcore.storage.bar_migration import migrate_bars_v2
 from quantcore.storage.bars import (
     BAR_SELECTION,
     bar_query,
+    mark_verified_bars,
     prepare_bars,
     read_bar_rows,
     save_bar_versions,
@@ -60,6 +62,12 @@ from quantcore.storage.deadlines import (
 )
 from quantcore.storage.exports import managed_export_path, publish_export
 from quantcore.storage.history import prepare_history, read_history_rows, save_history_versions
+from quantcore.storage.lineage import (
+    input_key,
+    install_bar_lineage,
+    registered_input,
+    verify_bar_inputs,
+)
 from quantcore.storage.policy import (
     ConditionEvidence,
     StoragePermission,
@@ -68,7 +76,7 @@ from quantcore.storage.policy import (
     earliest,
 )
 from quantcore.storage.quality import install_quality, read_annotations, save_annotation
-from quantcore.storage.raw import RawArchive
+from quantcore.storage.raw import RawArchive, RawReceipt
 from quantcore.storage.retention import (
     RetentionMode,
     RetentionOptions,
@@ -179,7 +187,7 @@ class DuckDBStorage:
                             migrate_bars_v2(self._db)
                         migrate_retention(self._db, row[0])
                         self._db.execute("UPDATE schema_metadata SET version = ?", [SCHEMA_VERSION])
-                    elif row[0] in (4, 5):
+                    elif row[0] in (4, 5, 6):
                         install_retention(self._db)
                         self._db.execute("UPDATE schema_metadata SET version = ?", [SCHEMA_VERSION])
                     elif row[0] == SCHEMA_VERSION:
@@ -187,6 +195,10 @@ class DuckDBStorage:
                     else:
                         raise StorageError("Версия физической схемы DuckDB не поддерживается.")
                     install_quality(self._db)
+                    install_bar_lineage(
+                        self._db,
+                        migration_cutoff=self._now() if row and row[0] != SCHEMA_VERSION else None,
+                    )
             except (duckdb.Error, OSError, StorageError) as error:
                 self.close()
                 if isinstance(error, StorageError):
@@ -611,25 +623,72 @@ class DuckDBStorage:
         if stored_policy is None or DataUsagePolicy.model_validate_json(stored_policy[0]) != policy:
             raise StorageConflictError("Идентификатор политики уже занят другим набором условий.")
 
-    def _verify_bar_input_policies(self, result: MarketBarResult) -> None:
-        checked = set()
-        for bar in result.observations:
-            for item in bar.inputs:
-                origin = item.provenance
-                key = (origin.source_id, origin.response_id, item.usage_policy.model_dump_json())
-                if key in checked:
-                    continue
-                stored = self._db.execute(
-                    """
-                    SELECT policy_id FROM source_responses
-                    WHERE source_id = ? AND response_id = ?
-                    """,
-                    key[:2],
-                ).fetchone()
-                if stored is not None and stored[0] != item.usage_policy.usage_policy_id:
-                    raise StoragePolicyError("Политика входа не совпадает с политикой доставки.")
-                self._ensure_policy(item.usage_policy)
-                checked.add(key)
+    def register_external_bar_input(self, item: BarInput) -> None:
+        """Register a verified input through a trusted operator path, never during ingest."""
+        with self._lock:
+            now = self._now()
+            item = BarInput.model_validate(item.model_dump())
+            if (
+                item.kind != BarInputKind.EXTERNAL
+                or item.revision is None
+                or item.available_at > now
+                or item.usage_policy.verification_status != VerificationStatus.VERIFIED
+            ):
+                raise StoragePolicyError("Требуется проверенный внешний вход и версия.")
+            expiry = authorize(
+                item.usage_policy,
+                (
+                    StoragePermission.DERIVED,
+                    StoragePermission.NORMALIZED,
+                    StoragePermission.ARCHIVE,
+                ),
+                received_at=item.provenance.received_at,
+                retention_started_at=item.provenance.retention_started_at,
+                existing_expiry=item.expires_at,
+                now=now,
+            )
+            if expiry is not None:
+                raise StoragePolicyError("Реестр внешних входов не поддерживает обязательный TTL.")
+            try:
+                with self._transaction():
+                    source, response, observation, revision = input_key(item)
+                    if self._db.execute(
+                        "SELECT 1 FROM source_responses WHERE source_id = ? AND response_id = ?",
+                        [source, response],
+                    ).fetchone():
+                        raise StoragePolicyError("Исходная доставка уже зарегистрирована в Silver.")
+                    if bound_deadline(self._db, ["response", source, response], None, now):
+                        raise StoragePolicyError("Для доставки уже действует ограниченный срок.")
+                    previous = registered_input(self._db, item)
+                    if previous is not None:
+                        if previous != item:
+                            raise StoragePolicyError(
+                                "Внешнее наблюдение уже связано с другими данными."
+                            )
+                        return
+                    response_origin = self._db.execute(
+                        """
+                        SELECT input_json FROM verified_external_bar_inputs
+                        WHERE source_id = ? AND response_id = ? LIMIT 1
+                        """,
+                        [source, response],
+                    ).fetchone()
+                    if response_origin:
+                        known = BarInput.model_validate_json(response_origin[0])
+                        if (
+                            known.provenance != item.provenance
+                            or known.usage_policy != item.usage_policy
+                        ):
+                            raise StoragePolicyError(
+                                "Происхождение внешней доставки уже зафиксировано."
+                            )
+                    self._ensure_policy(item.usage_policy)
+                    self._db.execute(
+                        "INSERT INTO verified_external_bar_inputs VALUES (?, ?, ?, ?, ?)",
+                        [source, response, observation, revision, item.model_dump_json()],
+                    )
+            except duckdb.Error as error:
+                raise StorageError("Регистрация внешнего наблюдения отменена.") from error
 
     def _insert_delivery(
         self,
@@ -649,6 +708,11 @@ class DuckDBStorage:
             expiry,
             now,
         )
+        if self._db.execute(
+            "SELECT 1 FROM verified_external_bar_inputs WHERE source_id = ? AND response_id = ?",
+            [result.market.source_id, result.response.response_id],
+        ).fetchone():
+            raise StoragePolicyError("Идентификатор доставки зарезервирован для внешнего входа.")
         self._db.execute(
             """
             INSERT INTO source_responses VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -947,7 +1011,7 @@ class DuckDBStorage:
             )
             try:
                 with self._transaction():
-                    self._verify_bar_input_policies(result)
+                    verified = verify_bar_inputs(self._db, result, now)
                     expiry = bound_deadline(
                         self._db,
                         ["response", result.market.source_id, response.response_id],
@@ -983,7 +1047,7 @@ class DuckDBStorage:
                                     item.provenance.source_id,
                                     item.provenance.response_id,
                                 ],
-                                item.expires_at,
+                                verified[item.model_dump_json()],
                                 now,
                             )
                             for item in row.bar.inputs
@@ -1066,6 +1130,10 @@ class DuckDBStorage:
                                 WHERE source_id = ? AND response_id = ?
                                 """,
                                 [response_json, result.market.source_id, response.response_id],
+                            )
+                        if any(row.bar.requires_derived_permission for row in prepared):
+                            mark_verified_bars(
+                                self._db, result.market.source_id, response.response_id
                             )
                         return SaveResult(
                             status=SaveStatus.DUPLICATE,
@@ -1220,25 +1288,45 @@ class DuckDBStorage:
             if count is None or count[0] == 0:
                 return 0
             cte += """
-                , applied AS (
-                    SELECT v.bar_id, v.revision, p.policy_json, r.received_at,
-                           v.retention_expiry,
+                , ancestors(root_id, root_revision, bar_id, revision) AS (
+                    SELECT bar_id, revision, bar_id, revision FROM visible
+                    UNION
+                    SELECT a.root_id, a.root_revision, parent.bar_id, parent.revision
+                    FROM ancestors a JOIN market_bars child USING (bar_id, revision)
+                    CROSS JOIN LATERAL json_each(child.inputs) i
+                    JOIN market_bars parent ON
+                        parent.bar_id = json_extract_string(i.value, '$.observation_id')
+                        AND parent.revision = CAST(json_extract(i.value, '$.revision') AS BIGINT)
+                        AND parent.source_id =
+                            json_extract_string(i.value, '$.provenance.source_id')
+                        AND parent.first_response_id =
+                            json_extract_string(i.value, '$.provenance.response_id')
+                    WHERE coalesce(json_extract_string(i.value, '$.kind'), 'MARKET_BAR') =
+                          'MARKET_BAR'
+                ), applied AS (
+                    SELECT a.root_id AS bar_id, a.root_revision AS revision,
+                           p.policy_json, r.received_at, v.retention_expiry,
                            CAST(json_extract_string(r.provenance_json, '$.retention_started_at')
                                AS TIMESTAMPTZ) AS started_at,
-                           json_array_length(v.inputs) > 0 AS derived
-                    FROM visible v JOIN bar_deliveries d USING (bar_id, revision)
+                           (a.bar_id <> a.root_id OR a.revision <> a.root_revision
+                               OR json_array_length(b.inputs) > 0
+                               OR b.aggregation_method IS NOT NULL) AS derived
+                    FROM ancestors a JOIN market_bars b USING (bar_id, revision)
+                    JOIN visible v ON (v.bar_id, v.revision) = (a.root_id, a.root_revision)
+                    JOIN bar_deliveries d ON (d.bar_id, d.revision) = (b.bar_id, b.revision)
                     JOIN source_responses r
                       ON r.source_id = d.source_id AND r.response_id = d.response_id
                     JOIN data_usage_policies p
                       ON p.source_id = r.source_id AND p.policy_id = r.policy_id
                     UNION ALL
-                    SELECT v.bar_id, v.revision,
-                           json_extract(i.value, '$.usage_policy'),
+                    SELECT a.root_id, a.root_revision, json_extract(i.value, '$.usage_policy'),
                            CAST(json_extract_string(i.value, '$.provenance.received_at')
                                AS TIMESTAMPTZ), v.retention_expiry,
                            CAST(json_extract_string(i.value, '$.provenance.retention_started_at')
                                AS TIMESTAMPTZ), TRUE
-                    FROM visible v, json_each(v.inputs) i
+                    FROM ancestors a JOIN market_bars b USING (bar_id, revision)
+                    JOIN visible v ON (v.bar_id, v.revision) = (a.root_id, a.root_revision)
+                    CROSS JOIN LATERAL json_each(b.inputs) i
                 )
             """
             policies = self._db.execute(
@@ -1270,6 +1358,8 @@ class DuckDBStorage:
             query = f"""
                 {cte}
                 SELECT {BAR_SELECTION}, b.bar_id, b.source_market_mapping_id,
+                       CASE WHEN json_array_length(b.inputs) > 0
+                            THEN 'QUANTCORE' ELSE 'EXTERNAL' END AS calculation_origin,
                        r.ingested_at, r.response_id, r.provenance_json,
                        r.policy_id, ?::TIMESTAMPTZ AS expires_at,
                        (SELECT to_json(list(DISTINCT a.policy_json)) FROM applied a
@@ -1322,6 +1412,35 @@ class DuckDBStorage:
                 raw=raw,
                 exports_root=self._managed_exports_root,
             )
+
+    def read_raw(
+        self,
+        raw: RawArchive,
+        archive_id: str,
+        *,
+        evidence: tuple[ConditionEvidence, ...] = (),
+    ) -> tuple[RawReceipt, bytes]:
+        """Read a committed Bronze copy under the same lock as deadline changes."""
+        with self._lock:
+            now = self._now()
+            count, deadline = self._db.execute(
+                """
+                SELECT count(*), min(least(r.expires_at, d.expires_at, s.expires_at))
+                FROM source_responses r
+                LEFT JOIN effective_retention_deadlines d ON d.retention_key =
+                    retention_key(['response', r.source_id, r.response_id])
+                LEFT JOIN market_snapshots s USING (source_id, market_key, snapshot_id, revision)
+                WHERE json_extract_string(r.response_json, '$.bronze_archive_id') = ?
+                """,
+                [archive_id],
+            ).fetchone()
+            if count == 0 or (deadline is not None and deadline <= now):
+                raise StoragePolicyError("Архив не связан с действующей доставкой Silver.")
+            receipt, body = raw.read(archive_id, evidence=evidence)
+            deadline = earliest(deadline, receipt.expires_at)
+            if deadline is not None and deadline <= self._now():
+                raise StoragePolicyError("Истёк разрешённый срок хранения Bronze.")
+            return receipt.model_copy(update={"expires_at": deadline}), body
 
     def open_existing_for_plan(self) -> None:
         """A diagnostic plan never creates or migrates a database."""

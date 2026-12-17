@@ -108,7 +108,13 @@ def prepare_bars(result: MarketBarResult) -> list[PreparedBar]:
         )
         inputs = sorted(
             bar.inputs,
-            key=lambda item: (item.provenance.source_id, item.observation_id, item.revision or 0),
+            key=lambda item: (
+                item.provenance.source_id,
+                item.observation_id,
+                item.revision or 0,
+                item.kind,
+                item.provenance.response_id,
+            ),
         )
         coverage = encode_decimal(bar.coverage)
         extras = (
@@ -222,6 +228,8 @@ def save_bar_versions(
         )
     if links:
         db.executemany("INSERT INTO bar_deliveries VALUES (?, ?, ?, ?)", links)
+    if any(entry.bar.requires_derived_permission for entry in prepared):
+        mark_verified_bars(db, source, response_id)
     return SaveResult(
         status=SaveStatus.SAVED if rows or not links else SaveStatus.DUPLICATE,
         observations_written=len(rows),
@@ -231,8 +239,29 @@ def save_bar_versions(
     )
 
 
+def mark_verified_bars(db: DuckDBPyConnection, source_id: str, response_id: str) -> None:
+    db.execute(
+        """
+        INSERT INTO verified_bar_versions
+        SELECT b.bar_id, b.revision FROM market_bars b
+        JOIN bar_deliveries d USING (bar_id, revision)
+        WHERE d.source_id = ? AND d.response_id = ?
+          AND (json_array_length(b.inputs) > 0 OR b.aggregation_method IS NOT NULL)
+        ON CONFLICT DO NOTHING
+        """,
+        [source_id, response_id],
+    )
+
+
 def bar_query(selection: StorageFilter, now: datetime) -> tuple[str, str, list]:
-    predicates = ["b.available_at <= ?", "(d.expires_at IS NULL OR d.expires_at > ?)"]
+    predicates = [
+        "b.available_at <= ?",
+        "(d.expires_at IS NULL OR d.expires_at > ?)",
+        """((json_array_length(b.inputs) = 0 AND b.aggregation_method IS NULL) OR EXISTS (
+            SELECT 1 FROM verified_bar_versions v
+            WHERE (v.bar_id, v.revision) = (b.bar_id, b.revision)
+        ))""",
+    ]
     params: list = [min(selection.as_of, now) if selection.as_of else now, now]
     for column in (
         "source_id",
@@ -256,7 +285,7 @@ def bar_query(selection: StorageFilter, now: datetime) -> tuple[str, str, list]:
             params.append(value)
     where = " AND ".join(predicates)
     cte = f"""
-        WITH visible AS (
+        WITH RECURSIVE visible AS (
             SELECT b.*, d.expires_at AS retention_expiry
             FROM market_bars b JOIN bar_deadlines d USING (bar_id, revision)
             WHERE {where}
@@ -275,17 +304,18 @@ def read_bar_rows(
 ) -> tuple[MarketBar, ...]:
     cte, source, params = bar_query(selection, now)
     rows = db.execute(
-        f"""{cte} SELECT {BAR_SELECTION}, b.retention_expiry, r.provenance_json {source}
+        f"""{cte} SELECT {BAR_SELECTION}, b.bar_id, b.retention_expiry, r.provenance_json {source}
             ORDER BY b.open_time, b.bar_id""",
         params,
     ).fetchall()
     results = []
-    for *fields, expiry, provenance in rows:
+    for *fields, bar_id, expiry, provenance in rows:
         values = dict(zip(READ_FIELDS, fields, strict=True))
         values["inputs"] = _INPUTS.validate_json(values["inputs"])
         results.append(
             MarketBar(
                 **values,
+                observation_id=bar_id,
                 expires_at=expiry,
                 provenance=DataProvenance.model_validate_json(provenance),
             )

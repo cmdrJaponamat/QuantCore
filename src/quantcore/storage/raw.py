@@ -4,6 +4,7 @@ import gzip
 import json
 import os
 import re
+import zlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -14,7 +15,9 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints, TypeAdapter, ValidationError
 
-from quantcore.adapters.base import AdapterResult
+from quantcore.adapters.base import AdapterResult, MarketBarResult
+from quantcore.config import DEFAULT_RAW_MAX_UNCOMPRESSED_BYTES
+from quantcore.core.bars import BarOrigin
 from quantcore.core.models import DataUsagePolicy, DomainModel, Id, Instant
 from quantcore.storage.base import StorageError, StoragePolicyError
 from quantcore.storage.managed import file_info, managed_directory, root_identity, unlink_managed
@@ -53,8 +56,15 @@ class RawArchive:
     """One writer, one content-addressed file per source and market response body."""
 
     def __init__(
-        self, root: Path, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+        self,
+        root: Path,
+        *,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        max_uncompressed_bytes: int = DEFAULT_RAW_MAX_UNCOMPRESSED_BYTES,
     ) -> None:
+        if type(max_uncompressed_bytes) is not int or max_uncompressed_bytes < 1:
+            raise ValueError("Лимит распаковки Bronze должен быть положительным целым.")
+        self._max_uncompressed_bytes = max_uncompressed_bytes
         self._root = root.absolute()
         self._clock = clock
         self._lock = RLock()
@@ -64,6 +74,12 @@ class RawArchive:
     ) -> RawReceipt:
         with self._lock:
             now = _INSTANT.validate_python(self._clock())
+            if isinstance(result, MarketBarResult) and any(
+                bar.inputs or bar.origin == BarOrigin.QUANTCORE for bar in result.observations
+            ):
+                raise StoragePolicyError(
+                    "Производные свечи QuantCore записываются только в Silver."
+                )
             response = result.response
             expiry = authorize(
                 result.usage_policy,
@@ -76,6 +92,7 @@ class RawArchive:
             if response.raw_body is None:
                 raise StorageError("Для локального Bronze требуется тело JSON, а не ссылка.")
             body = response.raw_body
+            self._check_size(body)
             digest = sha256(body).hexdigest()
             if response.raw_checksum not in (None, digest, f"sha256:{digest}"):
                 raise StorageError("Контрольная сумма ответа не совпадает с телом.")
@@ -130,6 +147,8 @@ class RawArchive:
     def read(
         self, archive_id: str, *, evidence: tuple[ConditionEvidence, ...] = ()
     ) -> tuple[RawReceipt, bytes]:
+        # Standalone envelope inspection for the trusted local filesystem boundary.
+        # Committed serving goes through DuckDBStorage.read_raw.
         with self._lock:
             self._path(archive_id)
             try:
@@ -266,6 +285,10 @@ class RawArchive:
             raise StorageError("Некорректный идентификатор Bronze.")
         return self._root / f"{archive_id}.json.gz"
 
+    def _check_size(self, body: bytes) -> None:
+        if len(body) > self._max_uncompressed_bytes:
+            raise StorageError("Превышен лимит распакованного конверта Bronze.")
+
     def _load(self, archive_id: str) -> _RawEnvelope:
         name = self._path(archive_id).name
         try:
@@ -275,7 +298,9 @@ class RawArchive:
                     os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory), "rb"
                 ) as source:
                     with gzip.GzipFile(fileobj=source, mode="rb") as file:
-                        envelope = _RawEnvelope.model_validate_json(file.read())
+                        unpacked = file.read(self._max_uncompressed_bytes + 1)
+                        self._check_size(unpacked)
+                        envelope = _RawEnvelope.model_validate_json(unpacked)
             receipt = envelope.receipt
             if (
                 receipt.archive_id != archive_id
@@ -284,10 +309,12 @@ class RawArchive:
             ):
                 raise StorageError("Метаданные или контрольная сумма Bronze не совпадают.")
             return envelope
-        except (OSError, EOFError, ValidationError) as error:
+        except (OSError, EOFError, ValidationError, zlib.error) as error:
             raise StorageError("Не удалось прочитать JSON.gz из Bronze.") from error
 
     def _write(self, target: Path, envelope: _RawEnvelope) -> None:
+        body = envelope.model_dump_json().encode()
+        self._check_size(body)
         temporary = None
         try:
             with managed_directory(self._root, create=True) as directory:
@@ -302,7 +329,7 @@ class RawArchive:
                         with gzip.GzipFile(
                             filename="", fileobj=file, mode="wb", mtime=0
                         ) as compressed:
-                            compressed.write(envelope.model_dump_json().encode())
+                            compressed.write(body)
                         file.flush()
                         os.fsync(file.fileno())
                     root_fd = Path(f"/proc/self/fd/{directory}")

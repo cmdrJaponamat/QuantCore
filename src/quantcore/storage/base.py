@@ -111,6 +111,7 @@ class StoredSnapshot(DomainModel):
 
 
 class StoredHistory(DomainModel):
+    observation_id: Id
     observation: HistoricalPriceObservation
     provenance: DataProvenance
     usage_policy: DataUsagePolicy
