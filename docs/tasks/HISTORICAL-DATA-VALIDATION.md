@@ -1,6 +1,6 @@
 # Historical Data Validation & Workspace Portability
 
-**Статус — REVIEW.** [Результаты проверки H.10 и источников](../research/H10-VALIDATION.md) ·
+**Статус — DONE.** Владелец принял результат на коммите `90f69f82f92c5a785d9ae4a2884b131b78b70ac9`. [Результаты проверки H.10 и источников](../research/H10-VALIDATION.md) ·
 [проект переноса Workspace](../decisions/ADR-063-research-workspace-portability.md) ·
 [отдельная задача реализации](TASK-063.md).
 
