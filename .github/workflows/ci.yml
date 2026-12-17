@@ -12,6 +12,18 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.7@sha256:7b85bf2b98fb1381966cd4ac59b82ac3a23280a76550c77be7e446a20a816394
+        env:
+          POSTGRES_PASSWORD: local-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,9 +37,14 @@ jobs:
       - name: Install locked environment
         run: |
           uv python install
-          uv sync --locked
+          uv sync --locked --extra personal
       - name: Run offline tests
-        run: uv run --offline --locked pytest
+        env:
+          QUANTCORE_REQUIRE_POSTGRES_TESTS: "1"
+          QUANTCORE_TEST_POSTGRES_ADMIN_DSN: >-
+            host=127.0.0.1 port=${{ job.services.postgres.ports[5432] }}
+            dbname=postgres user=postgres password=local-ci-only
+        run: uv run --offline --locked --extra personal pytest
       - name: Check style and formatting
         run: |
           uv run --offline --locked ruff check .
