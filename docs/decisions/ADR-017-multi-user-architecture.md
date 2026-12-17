@@ -1,6 +1,6 @@
 # ADR-017 — Первый многопользовательский срез
 
-Статус REVIEW. Уточняет [ADR-013](ADR-013-hybrid-platform.md), сохраняет границы записи [ADR-006](ADR-006-local-market-storage.md), операционное состояние [ADR-010](ADR-010-local-scheduler.md) и ограничения удаления [ADR-015](ADR-015-retention-lifecycle.md).
+Статус DONE. Владелец принял TASK-017. Уточняет [ADR-013](ADR-013-hybrid-platform.md), сохраняет границы записи [ADR-006](ADR-006-local-market-storage.md), операционное состояние [ADR-010](ADR-010-local-scheduler.md) и ограничения удаления [ADR-015](ADR-015-retention-lifecycle.md).
 
 | Решение | Рассмотренная альтернатива и основание |
 | --- | --- |
