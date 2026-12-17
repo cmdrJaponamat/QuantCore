@@ -1,6 +1,6 @@
 # ADR-021 — Локальное ядро клиента
 
-**Статус — REVIEW.** Реализует [TASK-021](../tasks/TASK-021.md) на основе [ADR-017](ADR-017-multi-user-architecture.md) и [ADR-020](ADR-020-central-api.md).
+**Статус — DONE.** Реализует [TASK-021](../tasks/TASK-021.md) на основе [ADR-017](ADR-017-multi-user-architecture.md) и [ADR-020](ADR-020-central-api.md).
 
 | Решение | Основание и альтернативы |
 | --- | --- |

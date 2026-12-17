@@ -4,7 +4,7 @@ from enum import StrEnum
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import Field, SecretStr, SerializeAsAny, field_validator, model_validator
+from pydantic import Field, JsonValue, SecretStr, SerializeAsAny, field_validator, model_validator
 
 from quantcore.central_contract import Mutation, Resource
 from quantcore.core.models import DomainModel, Id, Instant, Revision, SignedAmount
@@ -64,6 +64,7 @@ class LocalBinding(DomainModel):
 
 class OutboxState(StrEnum):
     PENDING = "PENDING"
+    HELD = "HELD"
     CONFLICT = "CONFLICT"
     REJECTED = "REJECTED"
 
@@ -87,6 +88,23 @@ class FlushReport(DomainModel):
     acknowledged: Annotated[int, Field(ge=0)]
     remaining: Annotated[int, Field(ge=0)]
     stopped_on: ClientCode | None = None
+
+
+class LocalImport(DomainModel):
+    """Generic descriptor for an explicitly local observation batch."""
+
+    scope: UUID
+    capture_id: Id
+    sequence: Annotated[int, Field(strict=True, gt=0)]
+    observed_at: Instant
+    fingerprint: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+    metadata: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class ImportState(StrEnum):
+    IMPORTED = "IMPORTED"
+    DUPLICATE = "DUPLICATE"
+    STALE = "STALE"
 
 
 class BridgeCapture(DomainModel):

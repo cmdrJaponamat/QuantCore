@@ -16,7 +16,9 @@ from quantcore.client.models import (
     ClientCode,
     ClientError,
     FlushReport,
+    ImportState,
     LocalBinding,
+    LocalImport,
     LocalPersonal,
     OutboxEntry,
     OutboxState,
@@ -147,6 +149,14 @@ class QuantCoreClient:
             binding, resource, mutation, self._clock(), self.settings.max_outbox
         )
 
+    def hold_import(
+        self, capture: LocalImport, changes: tuple[tuple[Resource, Mutation], ...]
+    ) -> ImportState:
+        binding, _ = self._session()
+        return self._store.hold_import(
+            binding, capture, changes, self._clock(), self.settings.max_outbox
+        )
+
     def queued(self) -> tuple[OutboxEntry, ...]:
         binding, _ = self._session()
         return self._store.outbox(binding, self.settings.max_outbox)
@@ -169,7 +179,7 @@ class QuantCoreClient:
         stopped = None
         try:
             self._validate(binding, credential)
-            for entry in self._store.outbox(binding, self.settings.flush_limit):
+            for entry in self._store.outbox(binding, self.settings.flush_limit, include_held=False):
                 if entry.state != OutboxState.PENDING:
                     raise ClientError(ClientCode(entry.state.value))
                 try:

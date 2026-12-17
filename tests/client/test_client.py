@@ -238,13 +238,15 @@ def test_sqlite_migrates_v1_preserving_drafts_and_rejects_foreign_db(local, tmp_
         client.activate(credential())
         client.stage(RESOURCE, draft)
     with closing(sqlite3.connect(path)) as db:
+        db.execute("DROP TABLE local_imports")
+        db.execute("ALTER TABLE outbox DROP COLUMN import_scope")
         db.execute("DROP TABLE market_cache")
         db.execute("PRAGMA user_version=1")
         db.commit()
     with create() as client:
         assert client.queued()[0].mutation.value == draft.value
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
 
     unrelated = tmp_path / "unrelated.sqlite"
     with closing(sqlite3.connect(unrelated)) as db:

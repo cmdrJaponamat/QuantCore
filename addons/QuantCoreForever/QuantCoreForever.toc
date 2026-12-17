@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: QuantCore Forever
+## Notes: Manual personal snapshot for QuantCore Client
+## Version: 0.1.0
+## SavedVariables: QuantCoreExportV1
+
+QuantCoreForever.lua

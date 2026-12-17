@@ -17,7 +17,9 @@ from quantcore.central_contract import MarketPage, Mutation, Resource
 from quantcore.client.models import (
     ClientCode,
     ClientError,
+    ImportState,
     LocalBinding,
+    LocalImport,
     LocalPersonal,
     OutboxEntry,
     OutboxState,
@@ -38,6 +40,12 @@ _MIGRATIONS = (
            receipt TEXT NOT NULL)""",
     ),
     ("CREATE TABLE market_cache(id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)",),
+    (
+        "ALTER TABLE outbox ADD COLUMN import_scope TEXT",
+        """CREATE TABLE local_imports(
+           scope TEXT NOT NULL, capture_id TEXT NOT NULL, sequence INTEGER NOT NULL,
+           payload TEXT NOT NULL, PRIMARY KEY(scope, capture_id), UNIQUE(scope, sequence))""",
+    ),
 )
 
 
@@ -120,7 +128,13 @@ class LocalStore:
             if self._binding(db) != expected:
                 raise ClientError(ClientCode.PROFILE_CHANGED)
             if new is None or expected is not None and expected.identity != new.identity:
-                for table in ("personal", "outbox", "acknowledged", "market_cache"):
+                for table in (
+                    "personal",
+                    "outbox",
+                    "acknowledged",
+                    "market_cache",
+                    "local_imports",
+                ):
                     db.execute(f"DELETE FROM {table}")
             if new is None:
                 db.execute("DELETE FROM binding")
@@ -135,55 +149,115 @@ class LocalStore:
         now: datetime,
         max_pending: int,
     ) -> WriteReceipt | None:
+        with self._transaction(binding) as db:
+            return self._enqueue(db, resource, mutation, now, max_pending)
+
+    @staticmethod
+    def _enqueue(
+        db: sqlite3.Connection,
+        resource: Resource,
+        mutation: Mutation,
+        now: datetime,
+        max_pending: int,
+        scope: str | None = None,
+    ) -> WriteReceipt | None:
         if resource == Resource.DEVICES or type(mutation.value) is not resource.model:
             raise ClientError(ClientCode.REJECTED)
         payload = Mutation[resource.model].model_validate(mutation.model_dump()).model_dump_json()
         fingerprint = sha256(f"{resource.value}:{payload}".encode()).hexdigest()
         key = str(mutation.mutation_id)
-        with self._transaction(binding) as db:
-            receipt = db.execute(
-                "SELECT fingerprint, receipt FROM acknowledged WHERE mutation_id=?", (key,)
-            ).fetchone()
-            if receipt is not None:
-                if receipt["fingerprint"] != fingerprint:
-                    raise ClientError(ClientCode.CONFLICT)
-                return WriteReceipt.model_validate_json(receipt["receipt"]).model_copy(
-                    update={"replayed": True}
-                )
-            previous = db.execute(
-                """SELECT mutation_id, fingerprint FROM outbox
-                   WHERE mutation_id=? OR (resource=? AND entity_id=?)""",
-                (key, resource.value, str(mutation.value.id)),
-            ).fetchall()
-            if previous:
-                if (
-                    len(previous) == 1
-                    and previous[0]["mutation_id"] == key
-                    and previous[0]["fingerprint"] == fingerprint
-                ):
-                    return None
+        receipt = db.execute(
+            "SELECT fingerprint, receipt FROM acknowledged WHERE mutation_id=?", (key,)
+        ).fetchone()
+        if receipt is not None:
+            if scope is not None or receipt["fingerprint"] != fingerprint:
                 raise ClientError(ClientCode.CONFLICT)
-            if db.execute("SELECT count(*) FROM outbox").fetchone()[0] >= max_pending:
-                raise ClientError(ClientCode.QUEUE_FULL)
-            db.execute(
-                """INSERT INTO outbox(mutation_id, resource, entity_id, payload,
-                                      fingerprint, state, created_at)
-                   VALUES(?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    key,
-                    resource.value,
-                    str(mutation.value.id),
-                    payload,
-                    fingerprint,
-                    OutboxState.PENDING,
-                    now.isoformat(),
-                ),
+            return WriteReceipt.model_validate_json(receipt["receipt"]).model_copy(
+                update={"replayed": True}
             )
+        previous = db.execute(
+            """SELECT mutation_id, fingerprint, import_scope FROM outbox
+               WHERE mutation_id=? OR (resource=? AND entity_id=?)""",
+            (key, resource.value, str(mutation.value.id)),
+        ).fetchall()
+        if previous:
+            if (
+                len(previous) == 1
+                and previous[0]["mutation_id"] == key
+                and previous[0]["fingerprint"] == fingerprint
+                and previous[0]["import_scope"] == scope
+            ):
+                return None
+            raise ClientError(ClientCode.CONFLICT)
+        if db.execute("SELECT count(*) FROM outbox").fetchone()[0] >= max_pending:
+            raise ClientError(ClientCode.QUEUE_FULL)
+        db.execute(
+            """INSERT INTO outbox(mutation_id, resource, entity_id, payload,
+                                  fingerprint, state, created_at, import_scope)
+               VALUES(?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                key,
+                resource.value,
+                str(mutation.value.id),
+                payload,
+                fingerprint,
+                OutboxState.HELD if scope else OutboxState.PENDING,
+                now.isoformat(),
+                scope,
+            ),
+        )
         return None
 
-    def outbox(self, binding: LocalBinding, limit: int) -> tuple[OutboxEntry, ...]:
+    def hold_import(
+        self,
+        binding: LocalBinding,
+        capture: LocalImport,
+        changes: tuple[tuple[Resource, Mutation], ...],
+        now: datetime,
+        max_pending: int,
+    ) -> ImportState:
+        scope = str(capture.scope)
         with self._transaction(binding) as db:
-            rows = db.execute("SELECT * FROM outbox ORDER BY sequence LIMIT ?", (limit,)).fetchall()
+            previous = db.execute(
+                "SELECT payload FROM local_imports WHERE scope=? AND capture_id=?",
+                (scope, capture.capture_id),
+            ).fetchone()
+            if previous is not None:
+                saved = LocalImport.model_validate_json(previous[0])
+                if saved.fingerprint != capture.fingerprint:
+                    raise ClientError(ClientCode.CONFLICT)
+                return ImportState.DUPLICATE
+            latest = db.execute(
+                "SELECT payload FROM local_imports WHERE scope=? ORDER BY sequence DESC LIMIT 1",
+                (scope,),
+            ).fetchone()
+            if latest is not None:
+                baseline = LocalImport.model_validate_json(latest[0])
+                if capture.sequence == baseline.sequence:
+                    raise ClientError(ClientCode.CONFLICT)
+                if (
+                    capture.sequence < baseline.sequence
+                    or capture.observed_at < baseline.observed_at
+                ):
+                    return ImportState.STALE
+            db.execute("DELETE FROM outbox WHERE import_scope=?", (scope,))
+            for resource, mutation in changes:
+                if self._enqueue(db, resource, mutation, now, max_pending, scope) is not None:
+                    raise ClientError(ClientCode.CONFLICT)
+            db.execute(
+                "INSERT INTO local_imports VALUES(?, ?, ?, ?)",
+                (scope, capture.capture_id, capture.sequence, capture.model_dump_json()),
+            )
+        return ImportState.IMPORTED
+
+    def outbox(
+        self, binding: LocalBinding, limit: int, *, include_held: bool = True
+    ) -> tuple[OutboxEntry, ...]:
+        with self._transaction(binding) as db:
+            rows = db.execute(
+                "SELECT * FROM outbox WHERE (? OR import_scope IS NULL) ORDER BY sequence LIMIT ?",
+                (include_held, limit),
+            ).fetchall()
             return tuple(self._outbox_entry(row) for row in rows)
 
     @staticmethod
@@ -198,7 +272,9 @@ class LocalStore:
 
     def count(self, binding: LocalBinding) -> int:
         with self._transaction(binding) as db:
-            return db.execute("SELECT count(*) FROM outbox").fetchone()[0]
+            return db.execute("SELECT count(*) FROM outbox WHERE import_scope IS NULL").fetchone()[
+                0
+            ]
 
     def acknowledge(
         self, binding: LocalBinding, receipt: WriteReceipt, entry: OutboxEntry, now: datetime
@@ -229,7 +305,7 @@ class LocalStore:
     def discard_blocked(self, binding: LocalBinding, key: UUID) -> None:
         with self._transaction(binding) as db:
             db.execute(
-                "DELETE FROM outbox WHERE mutation_id=? AND state != ?",
+                "DELETE FROM outbox WHERE mutation_id=? AND state != ? AND import_scope IS NULL",
                 (str(key), OutboxState.PENDING),
             )
 

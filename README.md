@@ -38,6 +38,10 @@ uv run --offline --locked --extra client pytest tests/client
 
 Используйте `QuantCoreClient` с выданной на тестовом стенде сессией. Клиент хранит секрет в системном vault, а привязку, кэш и очередь изменений — в отдельной SQLite. [Интеграция и настройки](docs/data/LOCAL_CLIENT.md)
 
+## WoW Forever Addon и Bridge
+
+Аддон вручную готовит снимок персонажа, сумок и золота. Клиент читает собственные SavedVariables как данные и сохраняет подтверждённый снимок в локальную очередь. [Установка аддона и протокол для Forever EU](docs/tasks/TASK-022.md#установка-и-ручная-проверка-в-forever-eu)
+
 ## Конфигурация
 
 Размер распакованного Bronze-конверта ограничен настройкой `QUANTCORE_RAW_MAX_UNCOMPRESSED_BYTES`. Значение по умолчанию — 67 108 864 байта. [Контракт архивов и результаты ревью](docs/PHASE_1_INDEPENDENT_REVIEW.md)
