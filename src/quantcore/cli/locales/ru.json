@@ -245,5 +245,9 @@
   "client.error.INVALID_RESPONSE": "Сервер вернул некорректный ответ.",
   "client.error.VAULT_UNAVAILABLE": "Системное хранилище учётных данных недоступно.",
   "client.error.LOCAL_STORAGE": "Локальное хранилище недоступно.",
-  "client.error.QUEUE_FULL": "Очередь исходящих изменений заполнена."
+  "client.error.QUEUE_FULL": "Очередь исходящих изменений заполнена.",
+  "api.error.SYNC_NOT_ADMITTED": "Этот набор данных не допущен к синхронизации.",
+  "api.error.SYNC_CONSENT_REQUIRED": "Для синхронизации требуется действующее согласие.",
+  "api.error.SYNC_CURSOR_EXPIRED": "Курсор синхронизации недоступен. Обновите начальный снимок.",
+  "api.error.SYNC_BOOTSTRAP_LIMIT": "Персональный снимок превышает предел начальной загрузки."
 }

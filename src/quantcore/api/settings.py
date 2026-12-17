@@ -24,6 +24,7 @@ class APISettings(LayeredSettings):
     cors_origins: tuple[str, ...] = ()
     projection_path: Path | None = None
     projection_limit: Annotated[int, Field(ge=1024, le=16777216)] = 1048576
+    sync_cursor_seconds: Annotated[int, Field(ge=1, le=86400)] = 3600
     locale: Locale | None = None
     log_format: Literal["text", "json"] = "json"
 

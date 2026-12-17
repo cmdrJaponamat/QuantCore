@@ -245,5 +245,9 @@
   "client.error.INVALID_RESPONSE": "The server returned an invalid response.",
   "client.error.VAULT_UNAVAILABLE": "The system credential vault is unavailable.",
   "client.error.LOCAL_STORAGE": "Local storage is unavailable.",
-  "client.error.QUEUE_FULL": "The local outbox is full."
+  "client.error.QUEUE_FULL": "The local outbox is full.",
+  "api.error.SYNC_NOT_ADMITTED": "This fixture is not admitted for synchronization.",
+  "api.error.SYNC_CONSENT_REQUIRED": "Current consent is required for synchronization.",
+  "api.error.SYNC_CURSOR_EXPIRED": "The synchronization cursor is unavailable. Restart bootstrap.",
+  "api.error.SYNC_BOOTSTRAP_LIMIT": "The personal snapshot exceeds the bootstrap limit."
 }

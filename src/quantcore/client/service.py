@@ -4,7 +4,7 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from typing import Self
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import httpx
 
@@ -22,11 +22,20 @@ from quantcore.client.models import (
     LocalPersonal,
     OutboxEntry,
     OutboxState,
+    SyncReport,
     TestCredential,
 )
 from quantcore.client.settings import ClientSettings
 from quantcore.client.sqlite import LocalStore
 from quantcore.personal.models import WriteReceipt
+from quantcore.personal.sync_contract import (
+    CONSENT_VERSION,
+    MAX_BATCH,
+    MAX_PAGE,
+    MutationBatch,
+    SyncMutation,
+    SyncPage,
+)
 
 
 class QuantCoreClient:
@@ -39,9 +48,11 @@ class QuantCoreClient:
         vault: CredentialVault | None = None,
         transport: httpx.BaseTransport | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        approved_sync_fingerprints: frozenset[str] = frozenset(),
     ) -> None:
         self.settings = settings
         self._clock = clock
+        self._approved_sync_fingerprints = approved_sync_fingerprints
         self._vault = vault if vault is not None else OSVault()
         self._resources = ExitStack()
         try:
@@ -207,6 +218,79 @@ class QuantCoreClient:
             stopped_on=stopped,
         )
 
+    def admit_sync_fixture(self, scope: UUID, fingerprint: str, *, consent_version: str) -> int:
+        if (
+            consent_version != CONSENT_VERSION
+            or fingerprint not in self._approved_sync_fingerprints
+        ):
+            raise ClientError(ClientCode.ACCESS_DENIED)
+        binding, credential = self._session()
+        # The synthetic server must authorize this tenant's current consent before promotion.
+        self._pull_sync(binding, credential)
+        return self._store.admit_import(binding, scope, fingerprint, self._clock())
+
+    def pull_sync(self) -> SyncPage:
+        """Apply one page and its checkpoint together. Repeat while has_more is true."""
+        return self._pull_sync(*self._session())
+
+    def _pull_sync(self, binding: LocalBinding, credential: TestCredential) -> SyncPage:
+        cursor = self._store.sync_cursor(binding)
+        expected_mode = "BOOTSTRAP" if cursor is None else "DELTA"
+        try:
+            if cursor is None:
+                page = self._api.sync_bootstrap(credential)
+            else:
+                try:
+                    page = self._api.sync_changes(
+                        credential, cursor, min(self.settings.flush_limit, MAX_PAGE)
+                    )
+                except ClientError as error:
+                    if error.code != ClientCode.CACHE_UNAVAILABLE:
+                        raise
+                    page = self._api.sync_bootstrap(credential)
+                    expected_mode = "BOOTSTRAP"
+        except ClientError as error:
+            self._operation_failure(error, binding, credential)
+            raise
+        if page.mode != expected_mode:
+            raise ClientError(ClientCode.INVALID_RESPONSE)
+        self._store.apply_sync_page(binding, cursor, page, self._clock())
+        return page
+
+    def push_sync(self) -> SyncReport:
+        """Send a bounded batch of admitted drafts. Loss of reply keeps the original keys."""
+        binding, credential = self._session()
+        entries = self._store.sync_outbox(
+            binding, min(self.settings.flush_limit, MAX_BATCH), self._approved_sync_fingerprints
+        )
+        if not entries:
+            return SyncReport(acknowledged=0, conflicts=0, rejected=0)
+        batch = MutationBatch(
+            batch_id=uuid5(
+                binding.installation_id,
+                ":".join(str(entry.mutation.mutation_id) for entry in entries),
+            ),
+            items=tuple(
+                SyncMutation(resource=entry.resource, mutation=entry.mutation) for entry in entries
+            ),
+        )
+        try:
+            report = self._api.sync_push(credential, batch)
+        except ClientError as error:
+            self._operation_failure(error, binding, credential)
+            raise
+        self._store.apply_batch(binding, entries, report, self._clock())
+        return SyncReport(
+            acknowledged=sum(item.receipt is not None for item in report.items),
+            conflicts=sum(item.status == "CONFLICT" for item in report.items),
+            rejected=sum(item.status == "REJECTED" for item in report.items),
+        )
+
+    def resolve_sync(self, key: UUID, *, keep_server: bool) -> None:
+        """Resolve a rejected/conflicting draft after reviewing the committed local view."""
+        binding, _ = self._session()
+        self._store.resolve_sync(binding, key, self._clock(), keep_server=keep_server)
+
     def refresh_personal(self, resource: Resource, key: UUID) -> LocalPersonal:
         binding, credential = self._session()
         try:
@@ -230,7 +314,6 @@ class QuantCoreClient:
             <= now
             < item.cached_at + timedelta(seconds=self.settings.personal_cache_seconds)
         ):
-            self._store.evict_personal(binding, resource, key)
             raise ClientError(ClientCode.CACHE_UNAVAILABLE)
         return item
 

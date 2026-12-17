@@ -1,6 +1,6 @@
 # ADR-022 — Ручной личный снимок WoW Forever и локальный импорт
 
-**Статус — REVIEW.** Реализует [TASK-022](../tasks/TASK-022.md) по [ADR-018](ADR-018-wow-forever-bridge.md) и [ADR-021](ADR-021-local-client.md).
+**Статус — DONE.** Реализует [TASK-022](../tasks/TASK-022.md) по [ADR-018](ADR-018-wow-forever-bridge.md) и [ADR-021](ADR-021-local-client.md).
 
 | Решение | Основание и альтернативы |
 | --- | --- |

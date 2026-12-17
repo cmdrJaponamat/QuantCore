@@ -73,4 +73,8 @@ local function serialize(value)
     table.sort(pairsAsText)
     return "{\n" .. table.concat(pairsAsText, ",\n") .. "\n}"
 end
+if arg[2] == "synthetic" then
+    snapshot.synthetic = true
+    snapshot.time_basis = "synthetic"
+end
 io.write("QuantCoreExportV1 = ", serialize(snapshot), "\n")

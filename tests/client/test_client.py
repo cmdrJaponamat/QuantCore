@@ -238,6 +238,8 @@ def test_sqlite_migrates_v1_preserving_drafts_and_rejects_foreign_db(local, tmp_
         client.activate(credential())
         client.stage(RESOURCE, draft)
     with closing(sqlite3.connect(path)) as db:
+        db.execute("DROP TABLE sync_tombstones")
+        db.execute("DROP TABLE sync_state")
         db.execute("DROP TABLE local_imports")
         db.execute("ALTER TABLE outbox DROP COLUMN import_scope")
         db.execute("DROP TABLE market_cache")
@@ -246,7 +248,7 @@ def test_sqlite_migrates_v1_preserving_drafts_and_rejects_foreign_db(local, tmp_
     with create() as client:
         assert client.queued()[0].mutation.value == draft.value
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
 
     unrelated = tmp_path / "unrelated.sqlite"
     with closing(sqlite3.connect(unrelated)) as db:
@@ -413,3 +415,55 @@ def test_origin_rejects_cleartext_or_credentials(origin, allow_http):
 
     with pytest.raises(ValidationError):
         ClientSettings(_env_file=None, origin=origin, allow_test_http=allow_http)
+
+
+def test_delta_cursor_and_tombstone_are_atomic(local):
+    from quantcore.personal.models import Record
+    from quantcore.personal.sync_contract import SyncPage, SyncRow
+
+    create, _, _, path = local
+    draft = change()
+    with create() as client:
+        client.activate(credential())
+
+    with LocalStore(path) as store:
+        binding = store.binding()
+        visible = SyncRow(
+            resource=RESOURCE,
+            entity_id=draft.value.id,
+            revision=1,
+            updated_at=ORIGIN,
+            value=draft.value,
+        )
+        initial = SyncPage(
+            mode="BOOTSTRAP", items=(visible,), next_cursor=uuid4(), has_more=False, as_of=ORIGIN
+        )
+        store.apply_sync_page(binding, None, initial, ORIGIN)
+        delete = SyncPage(
+            mode="DELTA",
+            items=(visible.model_copy(update={"revision": 2, "value": None}),),
+            next_cursor=uuid4(),
+            has_more=False,
+            as_of=ORIGIN,
+        )
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("""
+                CREATE TRIGGER reject_cursor BEFORE INSERT ON sync_state
+                BEGIN SELECT RAISE(ABORT, 'fixture failure'); END
+            """)
+        with pytest.raises(ClientError, match="LOCAL_STORAGE"):
+            store.apply_sync_page(binding, initial.next_cursor, delete, ORIGIN)
+        assert store.sync_cursor(binding) == initial.next_cursor
+        assert store.personal(binding, RESOURCE, draft.value.id).value == draft.value
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("DROP TRIGGER reject_cursor")
+        store.apply_sync_page(binding, initial.next_cursor, delete, ORIGIN)
+        # A late older read cannot recreate a deleted version.
+        store.cache_personal(
+            binding,
+            RESOURCE,
+            Record[RESOURCE.model](value=draft.value, revision=1, updated_at=ORIGIN),
+            ORIGIN,
+        )
+        assert store.personal(binding, RESOURCE, draft.value.id) is None
+        assert store.sync_cursor(binding) == delete.next_cursor

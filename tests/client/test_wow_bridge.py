@@ -265,6 +265,8 @@ def test_flush_excludes_held_rows_and_failed_batch_is_atomic(export, client_fact
 def test_lua_addon_with_stubbed_game_functions():
     lua = shutil.which("lua5.1") or shutil.which("lua")
     if lua is None:
+        if os.environ.get("QUANTCORE_REQUIRE_LUA") == "1":
+            pytest.fail("Lua is required by this test run")
         pytest.skip("Optional Lua runtime is unavailable; Python parser tests remain active")
     addon = Path(__file__).resolve().parents[2] / "addons" / "QuantCoreForever" / SAVED_FILE
     result = subprocess.run(

@@ -15,6 +15,7 @@ from quantcore.client.models import ClientCode, ClientError, TestCredential
 from quantcore.client.settings import ClientSettings
 from quantcore.core.models import DomainModel
 from quantcore.personal.models import Record, WriteReceipt
+from quantcore.personal.sync_contract import BatchReceipt, MutationBatch, SyncPage
 
 _RETRYABLE = frozenset({ClientCode.OFFLINE, ClientCode.RATE_LIMITED})
 _HTTP_CODES = {
@@ -70,7 +71,7 @@ class CentralAPI:
         credential: TestCredential,
         *,
         model: type[T],
-        request: Mutation | None = None,
+        request: DomainModel | None = None,
         params: dict[str, int | str] | None = None,
     ) -> T:
         end = self._steady() + self.settings.retry_budget_seconds
@@ -113,7 +114,7 @@ class CentralAPI:
         method: str,
         path: str,
         credential: TestCredential,
-        request: Mutation | None,
+        request: DomainModel | None,
         params: dict[str, int | str] | None,
         budget: float,
     ) -> bytes:
@@ -226,3 +227,37 @@ class CentralAPI:
         return self._send(
             "GET", "/shared/market/offers", credential, model=MarketPage, params=params
         )
+
+    def sync_bootstrap(self, credential: TestCredential) -> SyncPage:
+        return self._send("GET", "/personal/bootstrap", credential, model=SyncPage)
+
+    def sync_changes(self, credential: TestCredential, cursor: UUID, limit: int) -> SyncPage:
+        return self._send(
+            "GET",
+            "/personal/changes",
+            credential,
+            model=SyncPage,
+            params={"cursor": str(cursor), "limit": limit},
+        )
+
+    def sync_push(self, credential: TestCredential, batch: MutationBatch) -> BatchReceipt:
+        receipt = self._send(
+            "POST",
+            "/personal/mutations",
+            credential,
+            model=BatchReceipt,
+            request=batch,
+        )
+        if receipt.batch_id != batch.batch_id or len(receipt.items) != len(batch.items):
+            raise ClientError(ClientCode.INVALID_RESPONSE)
+        for returned, sent in zip(receipt.items, batch.items, strict=True):
+            mutation = sent.mutation
+            if returned.mutation_id != mutation.mutation_id or (
+                returned.receipt is not None
+                and (
+                    returned.receipt.entity_id != mutation.value.id
+                    or returned.receipt.revision != mutation.base_revision + 1
+                )
+            ):
+                raise ClientError(ClientCode.INVALID_RESPONSE)
+        return receipt

@@ -9,7 +9,7 @@ from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import Self
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 
@@ -25,6 +25,7 @@ from quantcore.client.models import (
     OutboxState,
 )
 from quantcore.personal.models import Record, WriteReceipt
+from quantcore.personal.sync_contract import SYNC_RESOURCES, BatchReceipt, SyncPage
 
 _APPLICATION_ID = 0x5143434C
 _MIGRATIONS = (
@@ -45,6 +46,11 @@ _MIGRATIONS = (
         """CREATE TABLE local_imports(
            scope TEXT NOT NULL, capture_id TEXT NOT NULL, sequence INTEGER NOT NULL,
            payload TEXT NOT NULL, PRIMARY KEY(scope, capture_id), UNIQUE(scope, sequence))""",
+    ),
+    (
+        "CREATE TABLE sync_state(id INTEGER PRIMARY KEY CHECK(id=1), cursor TEXT NOT NULL)",
+        """CREATE TABLE sync_tombstones(resource TEXT NOT NULL, entity_id TEXT NOT NULL,
+           revision INTEGER NOT NULL, PRIMARY KEY(resource, entity_id))""",
     ),
 )
 
@@ -134,6 +140,8 @@ class LocalStore:
                     "acknowledged",
                     "market_cache",
                     "local_imports",
+                    "sync_state",
+                    "sync_tombstones",
                 ):
                     db.execute(f"DELETE FROM {table}")
             if new is None:
@@ -240,6 +248,11 @@ class LocalStore:
                     or capture.observed_at < baseline.observed_at
                 ):
                     return ImportState.STALE
+            if db.execute(
+                "SELECT 1 FROM outbox WHERE import_scope=? AND state != ? LIMIT 1",
+                (scope, OutboxState.HELD),
+            ).fetchone():
+                raise ClientError(ClientCode.CONFLICT)
             db.execute("DELETE FROM outbox WHERE import_scope=?", (scope,))
             for resource, mutation in changes:
                 if self._enqueue(db, resource, mutation, now, max_pending, scope) is not None:
@@ -279,18 +292,28 @@ class LocalStore:
     def acknowledge(
         self, binding: LocalBinding, receipt: WriteReceipt, entry: OutboxEntry, now: datetime
     ) -> None:
-        key = str(entry.mutation.mutation_id)
         with self._transaction(binding) as db:
-            row = db.execute(
-                "SELECT fingerprint FROM outbox WHERE mutation_id=?", (key,)
-            ).fetchone()
-            if row:
-                db.execute(
-                    "INSERT INTO acknowledged VALUES(?, ?, ?)",
-                    (key, row["fingerprint"], receipt.model_dump_json()),
-                )
-                db.execute("DELETE FROM outbox WHERE mutation_id=?", (key,))
-                self._save_personal(
+            self._acknowledge(db, receipt, entry, now)
+
+    @staticmethod
+    def _acknowledge(
+        db: sqlite3.Connection,
+        receipt: WriteReceipt,
+        entry: OutboxEntry,
+        now: datetime,
+        *,
+        cache: bool = True,
+    ) -> None:
+        key = str(entry.mutation.mutation_id)
+        row = db.execute("SELECT fingerprint FROM outbox WHERE mutation_id=?", (key,)).fetchone()
+        if row:
+            db.execute(
+                "INSERT INTO acknowledged VALUES(?, ?, ?)",
+                (key, row["fingerprint"], receipt.model_dump_json()),
+            )
+            db.execute("DELETE FROM outbox WHERE mutation_id=?", (key,))
+            if cache:
+                LocalStore._save_personal(
                     db,
                     entry.resource,
                     LocalPersonal[entry.resource.model](
@@ -311,6 +334,12 @@ class LocalStore:
 
     @staticmethod
     def _save_personal(db: sqlite3.Connection, resource: Resource, observation: LocalPersonal):
+        tombstone = db.execute(
+            "SELECT revision FROM sync_tombstones WHERE resource=? AND entity_id=?",
+            (resource.value, str(observation.value.id)),
+        ).fetchone()
+        if tombstone is not None and (observation.revision or 0) <= tombstone["revision"]:
+            return
         previous = db.execute(
             "SELECT payload FROM personal WHERE resource=? AND entity_id=?",
             (resource.value, str(observation.value.id)),
@@ -372,6 +401,191 @@ class LocalStore:
             db.execute(
                 "DELETE FROM personal WHERE resource=? AND entity_id=?", (resource.value, str(key))
             )
+
+    def _committed(
+        self, db: sqlite3.Connection, resource: Resource, key: UUID
+    ) -> LocalPersonal | None:
+        row = db.execute(
+            "SELECT payload FROM personal WHERE resource=? AND entity_id=?",
+            (resource.value, str(key)),
+        ).fetchone()
+        return LocalPersonal[resource.model].model_validate_json(row[0]) if row else None
+
+    def admit_import(
+        self, binding: LocalBinding, scope: UUID, fingerprint: str, now: datetime
+    ) -> int:
+        with self._transaction(binding) as db:
+            latest = db.execute(
+                """
+                SELECT payload FROM local_imports WHERE scope=? ORDER BY sequence DESC LIMIT 1
+                """,
+                (str(scope),),
+            ).fetchone()
+            if latest is None:
+                raise ClientError(ClientCode.REJECTED)
+            capture = LocalImport.model_validate_json(latest[0])
+            if capture.fingerprint != fingerprint or capture.metadata.get("synthetic") is not True:
+                raise ClientError(ClientCode.REJECTED)
+            rows = db.execute(
+                """
+                SELECT * FROM outbox WHERE import_scope=? AND state=? ORDER BY sequence
+                """,
+                (str(scope), OutboxState.HELD),
+            ).fetchall()
+            for row in rows:
+                entry = self._outbox_entry(row)
+                current = self._committed(db, entry.resource, entry.mutation.value.id)
+                if current is not None and current.value == entry.mutation.value:
+                    db.execute("DELETE FROM outbox WHERE mutation_id=?", (row["mutation_id"],))
+                    continue
+                self._prepare_sync(
+                    db, entry, current.revision if current else 0, now, new_key=False
+                )
+            return len(rows)
+
+    @staticmethod
+    def _prepare_sync(db, entry, revision, now, *, new_key: bool) -> None:
+        new = Mutation[entry.resource.model](
+            mutation_id=uuid4() if new_key else entry.mutation.mutation_id,
+            base_revision=revision,
+            value=entry.mutation.value,
+        )
+        payload = new.model_dump_json()
+        fingerprint = sha256(f"{entry.resource.value}:{payload}".encode()).hexdigest()
+        db.execute(
+            """
+            UPDATE outbox SET mutation_id=?, payload=?, fingerprint=?, state=?, created_at=?
+            WHERE mutation_id=?
+            """,
+            (
+                str(new.mutation_id),
+                payload,
+                fingerprint,
+                OutboxState.PENDING,
+                now.isoformat(),
+                str(entry.mutation.mutation_id),
+            ),
+        )
+
+    def sync_outbox(
+        self, binding: LocalBinding, limit: int, approved: frozenset[str]
+    ) -> tuple[OutboxEntry, ...]:
+        with self._transaction(binding) as db:
+            rows = db.execute(
+                """
+                SELECT *, (SELECT payload FROM local_imports WHERE scope=outbox.import_scope
+                           ORDER BY sequence DESC LIMIT 1) AS capture
+                FROM outbox WHERE import_scope IS NOT NULL AND state=?
+                ORDER BY sequence LIMIT ?
+                """,
+                (OutboxState.PENDING, limit),
+            ).fetchall()
+            for row in rows:
+                capture = LocalImport.model_validate_json(row["capture"])
+                if (
+                    capture.fingerprint not in approved
+                    or capture.metadata.get("synthetic") is not True
+                ):
+                    raise ClientError(ClientCode.ACCESS_DENIED)
+            return tuple(self._outbox_entry(row) for row in rows)
+
+    def resolve_sync(
+        self, binding: LocalBinding, key: UUID, now: datetime, *, keep_server: bool
+    ) -> None:
+        with self._transaction(binding) as db:
+            row = db.execute(
+                """
+                SELECT * FROM outbox WHERE mutation_id=? AND import_scope IS NOT NULL
+                  AND state IN (?, ?)
+                """,
+                (str(key), OutboxState.CONFLICT, OutboxState.REJECTED),
+            ).fetchone()
+            if row is None:
+                raise ClientError(ClientCode.NOT_FOUND)
+            if keep_server:
+                db.execute("DELETE FROM outbox WHERE mutation_id=?", (str(key),))
+                return
+            entry = self._outbox_entry(row)
+            current = self._committed(db, entry.resource, entry.mutation.value.id)
+            if (
+                entry.state != OutboxState.CONFLICT
+                or current is None
+                or (current.revision is None or current.revision <= entry.mutation.base_revision)
+            ):
+                raise ClientError(ClientCode.CONFLICT)
+            self._prepare_sync(db, entry, current.revision, now, new_key=True)
+
+    def apply_batch(
+        self,
+        binding: LocalBinding,
+        entries: tuple[OutboxEntry, ...],
+        report: BatchReceipt,
+        now: datetime,
+    ) -> None:
+        with self._transaction(binding) as db:
+            for entry, result in zip(entries, report.items, strict=True):
+                if result.receipt is not None:
+                    self._acknowledge(db, result.receipt, entry, now, cache=False)
+                else:
+                    state = (
+                        OutboxState.CONFLICT
+                        if result.status == "CONFLICT"
+                        else OutboxState.REJECTED
+                    )
+                    db.execute(
+                        "UPDATE outbox SET state=? WHERE mutation_id=? "
+                        "AND import_scope IS NOT NULL",
+                        (state, str(result.mutation_id)),
+                    )
+
+    @staticmethod
+    def _cursor(db: sqlite3.Connection) -> UUID | None:
+        row = db.execute("SELECT cursor FROM sync_state WHERE id=1").fetchone()
+        return UUID(row[0]) if row else None
+
+    def sync_cursor(self, binding: LocalBinding) -> UUID | None:
+        with self._transaction(binding) as db:
+            return self._cursor(db)
+
+    def apply_sync_page(
+        self, binding: LocalBinding, expected_cursor: UUID | None, page: SyncPage, now: datetime
+    ) -> None:
+        with self._transaction(binding) as db:
+            if self._cursor(db) != expected_cursor:
+                raise ClientError(ClientCode.CONFLICT)
+            if page.mode == "BOOTSTRAP":
+                db.executemany(
+                    "DELETE FROM personal WHERE resource=?",
+                    [(resource.value,) for resource in SYNC_RESOURCES],
+                )
+            for item in page.items:
+                if item.value is None:
+                    db.execute(
+                        """
+                        INSERT INTO sync_tombstones VALUES(?, ?, ?)
+                        ON CONFLICT(resource, entity_id) DO UPDATE
+                        SET revision=max(revision, excluded.revision)
+                        """,
+                        (item.resource.value, str(item.entity_id), item.revision),
+                    )
+                    cached = self._committed(db, item.resource, item.entity_id)
+                    if cached is not None and cached.revision <= item.revision:
+                        db.execute(
+                            "DELETE FROM personal WHERE resource=? AND entity_id=?",
+                            (item.resource.value, str(item.entity_id)),
+                        )
+                    continue
+                self._save_personal(
+                    db,
+                    item.resource,
+                    LocalPersonal[item.resource.model](
+                        value=item.value,
+                        revision=item.revision,
+                        server_updated_at=item.updated_at,
+                        cached_at=now,
+                    ),
+                )
+            db.execute("INSERT OR REPLACE INTO sync_state VALUES(1, ?)", (str(page.next_cursor),))
 
     def market(self, binding: LocalBinding) -> MarketPage | None:
         with self._transaction(binding) as db:

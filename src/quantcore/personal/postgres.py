@@ -2,11 +2,12 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from json import dumps
 from typing import Self
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 from psycopg import sql
@@ -44,6 +45,16 @@ from quantcore.personal.repository import (
     PersonalConstraintError,
     PersonalStorageError,
     RevisionConflict,
+    SyncBootstrapLimit,
+    SyncCursorExpired,
+)
+from quantcore.personal.sync_contract import (
+    CONSENT_VERSION,
+    MAX_BOOTSTRAP,
+    SYNC_RESOURCES,
+    BatchReceipt,
+    SyncPage,
+    SyncRow,
 )
 
 _TABLES: dict[type[PersonalEntity], str] = {
@@ -60,7 +71,9 @@ _TABLES: dict[type[PersonalEntity], str] = {
     UserPreferences: "preferences",
     PersonalConsent: "consents",
 }
+_SYNC_TABLES = {_TABLES[resource.model]: resource for resource in SYNC_RESOURCES}
 _MAX_PAGE_SIZE = 1000
+_MAX_ACTIVE_CURSORS = 1024
 
 
 class _PersonalConnection(psycopg.Connection):
@@ -145,7 +158,8 @@ class PostgresPersonalStore:
                 return (
                     self._runtime_role(conn)
                     and conn.execute(
-                        "SELECT to_regclass('personal.users') IS NOT NULL AS installed"
+                        "SELECT to_regclass('personal.users') IS NOT NULL "
+                        "AND to_regclass('personal.sync_cursors') IS NOT NULL AS installed"
                     ).fetchone()["installed"]
                 )
         except (psycopg.Error, PoolTimeout):
@@ -326,7 +340,10 @@ class PostgresPersonalRepository:
                     """).format(table, assignments),
                     (*values, revision, self._tenant, value.id),
                 )
-            receipt = self._record_change(kind, value.id, revision, False, mutation_id, fingerprint)
+            record = self.get(model, value.id) if kind in _SYNC_TABLES else None
+            receipt = self._record_change(
+                kind, value.id, revision, False, mutation_id, fingerprint, sync_record=record
+            )
             if isinstance(value, ClientInstallation) and current is None:
                 self._audit(receipt.sequence, "INSTALLATION_REGISTERED")
             elif isinstance(value, PersonalConsent):
@@ -414,6 +431,178 @@ class PostgresPersonalRepository:
             changes=tuple(Change.model_validate(row) for row in rows), high_watermark=watermark
         )
 
+    def sync_consent(self) -> int | None:
+        row = self._db.execute(
+            """
+            SELECT revision FROM personal.consents WHERE tenant_id=%s
+              AND purpose='PERSONAL_SYNC' AND policy_version=%s AND granted
+            """,
+            (self._tenant, CONSENT_VERSION),
+        ).fetchone()
+        return row["revision"] if row else None
+
+    def sync_page(
+        self, cursor: UUID | None, *, limit: int, consent_revision: int, ttl: timedelta
+    ) -> SyncPage:
+        state = self._db.execute(
+            """
+            SELECT last_sequence, clock_timestamp() AS now FROM personal.tenant_streams
+            WHERE tenant_id=%s
+            """,
+            (self._tenant,),
+        ).fetchone()
+        high, now = state["last_sequence"], state["now"]
+        installation = self._actor.installation_id
+        if cursor is None:
+            rows = []
+            for resource in SYNC_RESOURCES:
+                records = self.list(resource.model, limit=MAX_BOOTSTRAP + 1 - len(rows))
+                rows.extend(
+                    SyncRow(
+                        resource=resource,
+                        entity_id=record.value.id,
+                        revision=record.revision,
+                        updated_at=record.updated_at,
+                        value=record.value,
+                    )
+                    for record in records
+                )
+                if len(rows) > MAX_BOOTSTRAP:
+                    raise SyncBootstrapLimit()
+            after, through, mode = high, None, "BOOTSTRAP"
+        else:
+            registered = self._db.execute(
+                """
+                SELECT after_sequence, through_sequence FROM personal.sync_cursors
+                WHERE tenant_id=%s AND installation_id=%s AND token=%s
+                  AND consent_revision=%s AND expires_at>%s
+                """,
+                (self._tenant, installation, cursor, consent_revision, now),
+            ).fetchone()
+            if registered is None:
+                raise SyncCursorExpired()
+            after = registered["after_sequence"]
+            through = registered["through_sequence"]
+            through = high if through is None else through
+            versions = self._db.execute(
+                """
+                SELECT sequence, entity_kind, entity_id, revision, deleted, changed_at, sync_record
+                FROM personal.changes
+                WHERE tenant_id=%s AND sequence>%s AND sequence<=%s
+                ORDER BY sequence LIMIT %s
+                """,
+                (self._tenant, after, through, limit),
+            ).fetchall()
+            rows = []
+            for version in versions:
+                resource = _SYNC_TABLES.get(version["entity_kind"])
+                if resource is None:
+                    continue
+                record = version["sync_record"]
+                if not version["deleted"] and record is None:
+                    raise SyncCursorExpired()
+                rows.append(
+                    SyncRow(
+                        resource=resource,
+                        entity_id=version["entity_id"],
+                        revision=version["revision"],
+                        updated_at=record["updated_at"] if record else version["changed_at"],
+                        value=record["value"] if record else None,
+                    )
+                )
+            after = versions[-1]["sequence"] if len(versions) == limit else through
+            through, mode = (through if after < through else None), "DELTA"
+        token = self._next_sync_cursor(installation, after, through, consent_revision, now, ttl)
+        return SyncPage(
+            mode=mode,
+            items=tuple(rows),
+            next_cursor=token,
+            has_more=through is not None,
+            as_of=now,
+        )
+
+    def _next_sync_cursor(
+        self,
+        installation: UUID,
+        after: int,
+        through: int | None,
+        consent_revision: int,
+        now: datetime,
+        ttl: timedelta,
+    ) -> UUID:
+        current = self._db.execute(
+            """
+            SELECT token FROM personal.sync_cursors
+            WHERE tenant_id=%s AND installation_id=%s AND consent_revision=%s
+              AND after_sequence=%s AND through_sequence IS NOT DISTINCT FROM %s
+              AND expires_at>%s
+            ORDER BY expires_at DESC LIMIT 1
+            """,
+            (self._tenant, installation, consent_revision, after, through, now),
+        ).fetchone()
+        if current:
+            return current["token"]
+        self._db.execute(
+            """
+            DELETE FROM personal.sync_cursors WHERE tenant_id=%s AND installation_id=%s
+              AND (expires_at<=%s OR consent_revision<>%s OR token IN (
+                SELECT token FROM personal.sync_cursors
+                WHERE tenant_id=%s AND installation_id=%s
+                ORDER BY expires_at DESC, token OFFSET %s
+              ))
+            """,
+            (
+                self._tenant,
+                installation,
+                now,
+                consent_revision,
+                self._tenant,
+                installation,
+                _MAX_ACTIVE_CURSORS - 1,
+            ),
+        )
+        token = uuid4()
+        self._db.execute(
+            """
+            INSERT INTO personal.sync_cursors
+                (tenant_id, installation_id, token, consent_revision,
+                 after_sequence, through_sequence, expires_at)
+            VALUES (%s,%s,%s,%s,%s,%s,%s)
+            """,
+            (self._tenant, installation, token, consent_revision, after, through, now + ttl),
+        )
+        return token
+
+    def sync_batch_receipt(self, batch_id: UUID, fingerprint: bytes) -> BatchReceipt | None:
+        row = self._db.execute(
+            """
+            SELECT fingerprint, receipt FROM personal.sync_batches
+            WHERE tenant_id=%s AND installation_id=%s AND batch_id=%s
+            """,
+            (self._tenant, self._actor.installation_id, batch_id),
+        ).fetchone()
+        if row is None:
+            return None
+        if row["fingerprint"] != fingerprint:
+            raise IdempotencyConflict()
+        return BatchReceipt.model_validate(row["receipt"])
+
+    def remember_sync_batch(self, receipt: BatchReceipt, fingerprint: bytes) -> None:
+        self._db.execute(
+            """
+            INSERT INTO personal.sync_batches
+                (tenant_id, installation_id, batch_id, fingerprint, receipt)
+            VALUES (%s,%s,%s,%s,%s)
+            """,
+            (
+                self._tenant,
+                self._actor.installation_id,
+                receipt.batch_id,
+                fingerprint,
+                Jsonb(receipt.model_dump(mode="json")),
+            ),
+        )
+
     def purge_user(self) -> None:
         """Delete the authenticated user's active rows. The caller verifies intent."""
         with self._mutation():
@@ -476,6 +665,8 @@ class PostgresPersonalRepository:
         deleted: bool,
         key: UUID,
         fingerprint: bytes,
+        *,
+        sync_record: Record | None = None,
     ) -> WriteReceipt:
         row = self._db.execute(
             """
@@ -489,10 +680,18 @@ class PostgresPersonalRepository:
         self._db.execute(
             """
             INSERT INTO personal.changes
-                (tenant_id, sequence, entity_kind, entity_id, revision, deleted)
-            VALUES (%s, %s, %s, %s, %s, %s)
-        """,
-            (self._tenant, sequence, kind, entity_id, revision, deleted),
+                (tenant_id, sequence, entity_kind, entity_id, revision, deleted, sync_record)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                self._tenant,
+                sequence,
+                kind,
+                entity_id,
+                revision,
+                deleted,
+                Jsonb(sync_record.model_dump(mode="json")) if sync_record is not None else None,
+            ),
         )
         self._db.execute(
             """

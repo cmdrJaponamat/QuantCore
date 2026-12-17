@@ -38,9 +38,14 @@ jobs:
         run: |
           uv python install
           uv sync --locked --extra personal --extra server --extra client
+      - name: Install Lua 5.1 for the addon contract
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lua5.1
       - name: Run offline tests
         env:
           QUANTCORE_REQUIRE_POSTGRES_TESTS: "1"
+          QUANTCORE_REQUIRE_LUA: "1"
           QUANTCORE_TEST_POSTGRES_ADMIN_DSN: >-
             host=127.0.0.1 port=${{ job.services.postgres.ports[5432] }}
             dbname=postgres user=postgres password=local-ci-only

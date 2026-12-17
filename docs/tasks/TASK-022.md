@@ -1,6 +1,6 @@
 # TASK-022 — WoW Forever Addon & Client Bridge
 
-**Статус — REVIEW.** TASK-021 принята. [Дорожная карта](../ROADMAP.md#task-022) · [ADR-022](../decisions/ADR-022-wow-addon-client-bridge.md) · [Исследование TASK-018](../research/WOW_FOREVER_LUA_API.md)
+**Статус — DONE.** TASK-021 принята. [Дорожная карта](../ROADMAP.md#task-022) · [ADR-022](../decisions/ADR-022-wow-addon-client-bridge.md) · [Исследование TASK-018](../research/WOW_FOREVER_LUA_API.md)
 
 ## Установка и ручная проверка в Forever EU
 

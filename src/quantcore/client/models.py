@@ -107,6 +107,12 @@ class ImportState(StrEnum):
     STALE = "STALE"
 
 
+class SyncReport(DomainModel):
+    acknowledged: Annotated[int, Field(ge=0)]
+    conflicts: Annotated[int, Field(ge=0)]
+    rejected: Annotated[int, Field(ge=0)]
+
+
 class BridgeCapture(DomainModel):
     """Metadata at the future normalized import boundary. Contains no Lua or path."""
 

@@ -30,6 +30,7 @@ class Scope(StrEnum):
     WRITE = "personal:write"
     DEVICES = "devices:manage"
     MARKET = "market:read"
+    SYNC = "personal:sync"
 
 
 class Resource(StrEnum):

@@ -434,9 +434,9 @@ def test_migration_repeat_and_runtime_denial(database):
     with pytest.raises(PersonalStorageError):
         apply_migrations(runtime)
     with psycopg.connect(admin) as conn:
-        assert conn.execute("SELECT name FROM personal.schema_migrations").fetchall() == [
-            ("001_initial.sql",)
-        ]
+        assert conn.execute(
+            "SELECT name FROM personal.schema_migrations ORDER BY name"
+        ).fetchall() == [("001_initial.sql",), ("002_sync.sql",)]
         assert conn.execute("""
             SELECT bool_and(relrowsecurity AND relforcerowsecurity)
             FROM pg_class WHERE relnamespace = 'personal'::regnamespace

@@ -3,6 +3,7 @@
 from argparse import ArgumentParser
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from typing import Annotated, Protocol
 from uuid import UUID
 
@@ -19,6 +20,7 @@ from quantcore.api.auth import Scope, Session, TestSessions
 from quantcore.api.market import MarketPage, MarketReader, StaleProjection
 from quantcore.api.personal import PageLimit, personal_router
 from quantcore.api.settings import APISettings
+from quantcore.api.sync import SyntheticSyncAdmission, sync_router
 from quantcore.api.transport import APIError, ErrorResponse, RequestBoundary, error_response
 from quantcore.central_contract import API_V1
 from quantcore.config import Settings
@@ -52,6 +54,7 @@ def create_app(
     sessions: TestSessions,
     app_settings: Settings | None = None,
     market: MarketReader | None = None,
+    sync_admission: SyntheticSyncAdmission | None = None,
 ) -> FastAPI:
     app_settings = app_settings or Settings()
     if app_settings.environment == "production":
@@ -108,6 +111,15 @@ def create_app(
             expose_headers=["X-Request-ID", "Retry-After"],
         )
     app.include_router(personal_router(storage, require), prefix=API_V1)
+    app.include_router(
+        sync_router(
+            storage,
+            require,
+            sync_admission or SyntheticSyncAdmission(),
+            cursor_ttl=timedelta(seconds=settings.sync_cursor_seconds),
+        ),
+        prefix=API_V1,
+    )
 
     @app.exception_handler(APIError)
     async def api_error(request: Request, error: APIError) -> JSONResponse:
