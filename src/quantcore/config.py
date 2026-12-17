@@ -6,6 +6,8 @@ from typing import Literal
 from pydantic import PositiveInt, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from quantcore.quality.models import QualitySettings
+
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 
@@ -14,6 +16,7 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(
         env_prefix="QUANTCORE_",
+        env_nested_delimiter="__",
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
@@ -25,6 +28,7 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     config_dir: Path = Path("configs")
     timezone: Literal["UTC"] = "UTC"
+    quality: QualitySettings = QualitySettings()
     backfill_batch_size: PositiveInt = 200
     backfill_request_budget: PositiveInt = 16
     retention_batch_size: PositiveInt = 1000

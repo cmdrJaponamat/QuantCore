@@ -68,17 +68,17 @@ def test_failure_resume_matches_successful_import(tmp_path, monkeypatch, committ
         calls = 0
         with monkeypatch.context() as patch:
             if committed:
-                save = storage.save_history
+                save = storage.save_with_quality
 
-                def fail_after_commit(result, *, evidence=()):
+                def fail_after_commit(*args, **kwargs):
                     nonlocal calls
                     calls += 1
-                    outcome = save(result, evidence=evidence)
+                    outcome = save(*args, **kwargs)
                     if calls == 2:
                         raise StorageError("injected historical acknowledgment failure")
                     return outcome
 
-                patch.setattr(storage, "save_history", fail_after_commit)
+                patch.setattr(storage, "save_with_quality", fail_after_commit)
             else:
                 write = storage_module.save_history_versions
 
@@ -467,7 +467,7 @@ def test_expired_history_is_invisible_and_replay_cannot_recreate_it(tmp_path):
     moment[0] += HOUR
     with DuckDBStorage(path, clock=lambda: moment[0]) as storage:
         assert storage.read_history(StorageFilter(as_of=NOW)) == ()
-        assert storage.retain(RetentionMode.EXECUTE).deleted_records == 3
+        assert storage.retain(RetentionMode.EXECUTE).deleted_records == 4
         replay = BackfillEngine(
             adapter, storage=storage, checkpoints=job_path, clock=lambda: moment[0]
         ).run(request)

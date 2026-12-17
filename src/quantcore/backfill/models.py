@@ -112,6 +112,9 @@ class PageProgress(DomainModel):
     stored: Count | None = None
     duplicates: Count | None = None
     revisions: Count | None = None
+    observations_with_warnings: Count | None = None
+    unknown_coverage: bool | None = None
+    duplicate_deliveries: Count | None = None
     partial: bool = False
 
 
@@ -133,6 +136,7 @@ class BackfillCheckpoint(DomainModel):
     requests: Count = 0
     pages_received: Count = 0
     pages: tuple[PageProgress, ...] = ()
+    failed_quality_rejections: Count = 0
     next_not_before: Instant | None = None
     status: BackfillStatus = BackfillStatus.INTERRUPTED
 
@@ -160,6 +164,10 @@ class BackfillReport(DomainModel):
     observations_received: Count | None
     observations_accepted: Count
     observations_rejected: Count | None
+    observations_with_warnings: Count | None = None
+    quality_rejected_on_failed_pages: Count = 0
+    unknown_coverage_pages: Count | None = None
+    duplicate_deliveries: Count | None = None
     observations_stored: Count | None
     duplicate_count: Count | None
     revision_count: Count | None

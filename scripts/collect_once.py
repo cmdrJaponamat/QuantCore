@@ -19,6 +19,7 @@ from quantcore.collector.models import CollectionMode, CollectionRequest, Collec
 from quantcore.config import Settings
 from quantcore.core.errors import AdapterError
 from quantcore.logging_config import configure_logging
+from quantcore.quality.engine import QualityEngine
 from quantcore.storage.duckdb import DuckDBStorage
 
 _EXIT_CODES = {
@@ -52,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
             if mode == CollectionMode.PERSIST:
                 storage = DuckDBStorage(args.db or settings.data_dir / f"{args.source}.duckdb")
                 resources.callback(storage.close)
-            collector = Collector(adapter, storage=storage)
+            collector = Collector(adapter, storage=storage, quality=QualityEngine(settings.quality))
             if isinstance(adapter, CCXTMarketAdapter):
                 reports = []
                 config = adapter.config

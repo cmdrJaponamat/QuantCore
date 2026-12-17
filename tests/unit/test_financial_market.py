@@ -475,6 +475,7 @@ def synthetic_series(feed, symbol, **updates):
         symbol=symbol,
         base_asset=base,
         quote_asset=quote,
+        price_domain=updates.get("price_domain", "POSITIVE"),
     )
     variant_id = updates.get("instrument_variant_id")
     variants = (
@@ -1088,3 +1089,61 @@ def test_kraken_backfill_clips_window_and_preserves_open_bar(tmp_path, market):
         (stored,) = storage.read_bars()
         assert not stored.is_closed and stored.open == Decimal(PRICE)
         assert stored.available_at == times[0]
+
+
+@pytest.mark.parametrize(
+    "domain, price", [("SIGNED", Decimal("-12.500000000000000001")), ("NON_NEGATIVE", Decimal(0))]
+)
+def test_quality_price_domain_controls_ohlc_without_changing_quantity(
+    tmp_path, market, domain, price
+):
+    from quantcore.core.enums import PriceDomain
+    from quantcore.quality.engine import QualityEngine
+    from quantcore.quality.models import QualityCode, QualityDecision
+
+    crypto, _, times = market
+    feed = SyntheticBars(crypto)
+    result = synthetic_series(
+        feed,
+        "BTC/USD",
+        price_domain=PriceDomain(domain),
+        open=price,
+        high=price,
+        low=price,
+        close=price,
+        volume=Decimal(0),
+    )
+    bar = result.observations[0]
+    with DuckDBStorage(tmp_path / "signed.db", clock=lambda: times[0]) as storage:
+        assert storage.save_bars(result).observations_written == 1
+        (stored,) = storage.read_bars()
+        assert stored.close == price and stored.volume == 0 and stored.price_domain == domain
+    legacy = bar.model_copy(update={"price_semantics": None, "price_metric": None, "volume": None})
+    assessment = QualityEngine().assess_stored_bar(legacy, times[0])
+    assert assessment.decision == QualityDecision.ACCEPTED
+    assert QualityCode.UNKNOWN_PRICE_SEMANTICS in {item.code for item in assessment.findings}
+    invalid = bar.model_copy(update={"high": bar.low - 1})
+    assert QualityEngine().assess_stored_bar(invalid, times[0]).decision == QualityDecision.REJECTED
+    with pytest.raises(ValidationError):
+        MarketBar.model_validate({**dict(bar), "volume": Decimal(-1)})
+
+
+def test_v5_quality_migration_preserves_bars_and_observations(tmp_path, market):
+    from quantcore.core.enums import PriceDomain
+
+    crypto, _, times = market
+    feed = SyntheticBars(crypto)
+    path = tmp_path / "v5.db"
+    with DuckDBStorage(path, clock=lambda: times[0]) as storage:
+        storage.save_bars(feed.fetch_bars(request(feed)))
+        before = storage.read_bars()
+    with duckdb.connect(str(path)) as old:
+        old.execute("""
+            DROP TABLE quality_assessments;
+            ALTER TABLE market_bars DROP COLUMN price_domain;
+            UPDATE schema_metadata SET version = 5;
+        """)
+    with DuckDBStorage(path, clock=lambda: times[0]) as storage:
+        assert storage.read_bars() == before
+        assert storage.read_bars()[0].price_domain == PriceDomain.POSITIVE
+        assert storage.read_quality() == ()

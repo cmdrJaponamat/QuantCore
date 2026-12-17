@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from quantcore.storage.base import StoragePrecisionError
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 PRECISION = 38
 SCALE = 18
 DECIMAL_TYPE = f"DECIMAL({PRECISION}, {SCALE})"
@@ -152,11 +152,11 @@ DECIMAL_COLUMNS = frozenset(
 )
 
 
-def encode_decimal(value: Decimal | None) -> str | None:
+def encode_decimal(value: Decimal | None, *, signed: bool = False) -> str | None:
     """Validate before SQL casts, which would otherwise round fractional values."""
     if value is None:
         return None
-    if not value.is_finite() or value < 0:
+    if not value.is_finite() or (not signed and value < 0):
         raise StoragePrecisionError("Денежное значение или количество некорректно.")
     if not value:
         return "0"
@@ -231,5 +231,18 @@ CREATE TABLE IF NOT EXISTS history_deliveries (
     history_id VARCHAR NOT NULL,
     revision BIGINT NOT NULL,
     PRIMARY KEY (source_id, response_id, history_id)
+);
+"""
+
+QUALITY_DDL = """
+CREATE TABLE IF NOT EXISTS quality_assessments (
+    assessment_id VARCHAR PRIMARY KEY,
+    source_id VARCHAR NOT NULL,
+    response_id VARCHAR NOT NULL,
+    configuration_fingerprint VARCHAR NOT NULL,
+    assessed_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ,
+    dependencies VARCHAR[] NOT NULL,
+    report_json JSON NOT NULL
 );
 """

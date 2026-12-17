@@ -30,6 +30,7 @@ from quantcore.core.enums import (
     ObservationState,
     Operation,
     PeriodStatus,
+    QualitySeverity,
     SnapshotStatus,
     SourceType,
 )
@@ -44,7 +45,19 @@ from quantcore.core.errors import (
     UnsupportedOperationError,
 )
 from quantcore.core.models import Instant, SnapshotIdentity
-from quantcore.storage.base import BarStorage, SaveStatus, Storage, StorageError, StoragePolicyError
+from quantcore.quality.engine import QualityEngine
+from quantcore.quality.models import QualityCode, QualityDecision, QualityDimension, QualityRule
+from quantcore.storage.base import (
+    BarStorage,
+    HistoryStorage,
+    OutOfOrderRevisionError,
+    SaveStatus,
+    Storage,
+    StorageConflictError,
+    StorageError,
+    StoragePolicyError,
+    StoragePrecisionError,
+)
 from quantcore.storage.policy import (
     ConditionEvidence,
     StoragePermission,
@@ -81,13 +94,15 @@ class Collector:
         self,
         adapter: MarketDataAdapter,
         *,
-        storage: Storage | BarStorage | None = None,
+        storage: Storage | BarStorage | HistoryStorage | None = None,
+        quality: QualityEngine | None = None,
         raw_archive: RawArchive | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         new_run_id: Callable[[], str] = lambda: str(uuid4()),
     ) -> None:
         self._adapter = adapter
         self._storage = storage
+        self._quality = quality or QualityEngine()
         self._raw_archive = raw_archive
         self._clock = clock
         self._new_run_id = new_run_id
@@ -168,6 +183,15 @@ class Collector:
             started.isoformat(),
         )
 
+        assessment = self._quality.begin(
+            run_id,
+            market.source_id,
+            market.market_segment_id,
+            data_type,
+            request.mode,
+            started,
+        )
+        fetched = None
         result = None
         saved = None
         receipt = None
@@ -198,6 +222,28 @@ class Collector:
                     raise UnsupportedOperationError(source_id=source.source_id, operation=operation)
                 fetched = self._adapter.fetch_snapshot(market_request)
             result = _validate_result(fetched, market_request, source.source_type)
+            self._quality.assess(
+                assessment,
+                result,
+                market_request,
+                source,
+                self._now(),
+                evidence=evidence,
+                history_limits=(
+                    self._adapter.history_limits(data_type, market_request.timeframe)
+                    if isinstance(market_request, MarketBarRequest)
+                    else self._adapter.history_limits(data_type, market_request.resolution)
+                    if isinstance(market_request, HistoryRequest)
+                    else None
+                ),
+                retained_inputs=(
+                    getattr(storage, "retained_quality_inputs", None)
+                    if request.mode == CollectionMode.PERSIST
+                    else None
+                ),
+            )
+            if assessment.report.decision == QualityDecision.REJECTED:
+                raise CollectionValidationError()
             if isinstance(result, MarketBarResult) and request.mode == CollectionMode.DRY_RUN:
                 authorize_derivation(
                     result.observations,
@@ -238,17 +284,41 @@ class Collector:
                     )
                     raw_stage = False
                 storage.initialize()
-                outcome = save_method(result, evidence=evidence)
-                if (outcome.status == SaveStatus.NO_UPDATE) != (
-                    result_status == SnapshotStatus.NO_UPDATE
-                ) or outcome.observations_written + outcome.duplicates != len(result.observations):
-                    raise StorageError("Отчёт записи не согласован с полученным результатом.")
-                saved = outcome
+
+                def write():
+                    outcome = save_method(result, evidence=evidence)
+                    if (outcome.status == SaveStatus.NO_UPDATE) != (
+                        result_status == SnapshotStatus.NO_UPDATE
+                    ) or outcome.observations_written + outcome.duplicates != len(
+                        result.observations
+                    ):
+                        raise StorageError("Отчёт записи не согласован с полученным результатом.")
+                    return outcome
+
+                save_quality = getattr(storage, "save_with_quality", None)
+                if self._quality.settings.persist_annotations and callable(save_quality):
+                    saved = save_quality(write, result, assessment, evidence=evidence)
+                else:
+                    saved = write()
+                    assessment.after_save(saved)
                 if receipt is not None:
                     raw_status = RawStatus.LINKED
+            self._quality.confirm(assessment)
             status = _SUCCESS_STATUS[result_status]
         except AdapterError as error:
             status = CollectionStatus.FAILED
+            if isinstance(error, InvalidResponseError):
+                assessment.finding(
+                    QualityRule.STRUCTURE,
+                    QualityDimension.STRUCTURE,
+                    QualityCode.SCHEMA_MISMATCH
+                    if isinstance(error, SchemaMismatchError)
+                    else QualityCode.INVALID_STRUCTURE,
+                    QualitySeverity.ERROR,
+                )
+                assessment.report = assessment.report.model_copy(
+                    update={"decision": QualityDecision.REJECTED}
+                )
             adapter_error = error
             for error_type, category in _ADAPTER_FAILURES:
                 if isinstance(error, error_type):
@@ -258,6 +328,47 @@ class Collector:
             status = CollectionStatus.FAILED
             error_category = ErrorCategory.VALIDATION
             safe_message = "Ответ не прошёл проверку контракта сбора."
+            if assessment.report.decision != QualityDecision.REJECTED:
+                duplicates = _duplicate_rows(fetched)
+                assessment.finding(
+                    QualityRule.STRUCTURE,
+                    QualityDimension.STRUCTURE,
+                    QualityCode.DUPLICATE_RECORD if duplicates else QualityCode.INVALID_STRUCTURE,
+                    QualitySeverity.ERROR,
+                    count=duplicates or None,
+                )
+                assessment.report = assessment.report.model_copy(
+                    update={"decision": QualityDecision.REJECTED}
+                )
+        except (StorageConflictError, StoragePrecisionError) as error:
+            status = CollectionStatus.FAILED
+            # Preserve the existing Collector category while exposing a typed root cause.
+            error_category = ErrorCategory.STORAGE
+            safe_message = "Нарушена совместимость данных с хранилищем."
+            if isinstance(error, StoragePrecisionError):
+                assessment.finding(
+                    QualityRule.PRECISION,
+                    QualityDimension.STRUCTURE,
+                    QualityCode.INVALID_PRECISION,
+                    QualitySeverity.ERROR,
+                )
+            else:
+                assessment.finding(
+                    QualityRule.DELIVERY,
+                    QualityDimension.DELIVERY,
+                    QualityCode.OUT_OF_ORDER_REVISION
+                    if isinstance(error, OutOfOrderRevisionError)
+                    else QualityCode.IDENTITY_CONFLICT,
+                    QualitySeverity.ERROR,
+                )
+            assessment.report = assessment.report.model_copy(
+                update={
+                    "decision": QualityDecision.REJECTED,
+                    "accepted": 0,
+                    "accepted_with_warnings": 0,
+                    "rejected": assessment.report.evaluated,
+                }
+            )
         except StoragePolicyError:
             status = CollectionStatus.POLICY_BLOCKED
             error_category = ErrorCategory.POLICY
@@ -347,6 +458,7 @@ class Collector:
             source_response_id=response.response_id if response else None,
             raw_status=raw_status,
             bronze_archive_id=receipt.archive_id if receipt else None,
+            quality=assessment.finish(finished),
             error_category=error_category,
             safe_error_message=safe_message,
             retryable=adapter_error.retryable if adapter_error is not None else None,
@@ -482,3 +594,16 @@ def _validate_result(
         ):
             raise CollectionValidationError()
     return result
+
+
+def _duplicate_rows(result: object) -> int:
+    if isinstance(result, SnapshotResult):
+        keys = [row.source_instrument_mapping_id for row in result.observations]
+    elif isinstance(result, MarketBarResult):
+        # The result contract is one series within an adapter delivery.
+        keys = [(row.open_time, row.series_dimensions) for row in result.observations]
+    elif isinstance(result, HistoryResult):
+        keys = [row.period_start for row in result.observations]
+    else:
+        return 0
+    return len(keys) - len(set(keys))

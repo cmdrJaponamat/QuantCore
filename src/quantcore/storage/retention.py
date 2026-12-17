@@ -76,6 +76,8 @@ _EXPIRED = """
         SELECT bar_id, revision FROM bar_deadlines WHERE expires_at <= $cutoff
     ), expired_history AS (
         SELECT history_id, revision FROM history_deadlines WHERE expires_at <= $cutoff
+    ), expired_quality AS (
+        SELECT assessment_id FROM quality_deadlines WHERE expires_at <= $cutoff
     ), expired_responses AS (
         SELECT r.source_id, r.response_id,
                json_extract_string(r.response_json, '$.bronze_archive_id') AS archive_id,
@@ -98,6 +100,7 @@ def _counts(db: DuckDBPyConnection, now: datetime) -> tuple[int, int]:
             (SELECT count(*) FROM market_offer_observations) +
             (SELECT count(*) FROM market_bars) +
             (SELECT count(*) FROM source_responses) +
+            (SELECT count(*) FROM quality_assessments) +
             (SELECT count(*) FROM market_offer_history) +
             (SELECT count(*) FROM history_deliveries) +
             (SELECT count(*) FROM bar_deliveries),
@@ -106,6 +109,10 @@ def _counts(db: DuckDBPyConnection, now: datetime) -> tuple[int, int]:
             (SELECT count(*) FROM expired_bars) +
             (SELECT count(*) FROM expired_responses) +
             (SELECT count(*) FROM expired_history) +
+            (SELECT count(*) FROM quality_assessments a WHERE
+                EXISTS (SELECT 1 FROM expired_quality q WHERE q.assessment_id = a.assessment_id)
+                OR EXISTS (SELECT 1 FROM expired_responses r WHERE
+                    (r.source_id, r.response_id) = (a.source_id, a.response_id))) +
             (SELECT count(*) FROM history_deliveries d WHERE
                 EXISTS (SELECT 1 FROM expired_history h WHERE
                     (h.history_id, h.revision) = (d.history_id, d.revision)) OR
@@ -142,6 +149,7 @@ def _delete_records(db: DuckDBPyConnection, now: datetime, batch: int) -> int:
     )
     deleted = 0
     for table, related, key in (
+        ("quality_assessments", "expired_quality", "assessment_id"),
         ("market_offer_observations", "expired_snapshots", _KEY),
         ("market_snapshots", "expired_snapshots", _KEY),
         ("bar_deliveries", "expired_bars", "bar_id, revision"),
@@ -174,7 +182,12 @@ def _delete_records(db: DuckDBPyConnection, now: datetime, batch: int) -> int:
         """,
         {"cutoff": now, "batch_size": batch},
     )
-    for table in ("bar_deliveries", "history_deliveries", "source_responses"):
+    for table in (
+        "bar_deliveries",
+        "history_deliveries",
+        "quality_assessments",
+        "source_responses",
+    ):
         deleted += db.execute(f"""
             DELETE FROM {table} WHERE (source_id, response_id) IN (
                 SELECT source_id, response_id FROM retention_response_batch

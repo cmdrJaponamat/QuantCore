@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from json import dumps
@@ -30,6 +31,8 @@ from quantcore.core.models import (
     SourceMarketMapping,
     SourceResponse,
 )
+from quantcore.quality.engine import Assessment
+from quantcore.quality.models import QualityReport
 from quantcore.storage.bar_migration import migrate_bars_v2
 from quantcore.storage.bars import (
     BAR_SELECTION,
@@ -64,6 +67,7 @@ from quantcore.storage.policy import (
     authorize_derivation,
     earliest,
 )
+from quantcore.storage.quality import install_quality, read_annotations, save_annotation
 from quantcore.storage.raw import RawArchive
 from quantcore.storage.retention import (
     RetentionMode,
@@ -129,6 +133,7 @@ class DuckDBStorage:
         self._allow_bounded_bars = allow_bounded_bars
         self._lock = RLock()
         self._connection: duckdb.DuckDBPyConnection | None = None
+        self._in_transaction = False
 
     def __enter__(self) -> Self:
         self.initialize()
@@ -174,13 +179,14 @@ class DuckDBStorage:
                             migrate_bars_v2(self._db)
                         migrate_retention(self._db, row[0])
                         self._db.execute("UPDATE schema_metadata SET version = ?", [SCHEMA_VERSION])
-                    elif row[0] == 4:
+                    elif row[0] in (4, 5):
                         install_retention(self._db)
                         self._db.execute("UPDATE schema_metadata SET version = ?", [SCHEMA_VERSION])
                     elif row[0] == SCHEMA_VERSION:
                         install_retention(self._db)
                     else:
                         raise StorageError("Версия физической схемы DuckDB не поддерживается.")
+                    install_quality(self._db)
             except (duckdb.Error, OSError, StorageError) as error:
                 self.close()
                 if isinstance(error, StorageError):
@@ -195,13 +201,89 @@ class DuckDBStorage:
 
     @contextmanager
     def _transaction(self) -> Iterator[None]:
+        if self._in_transaction:
+            yield
+            return
         self._db.execute("BEGIN")
+        self._in_transaction = True
         try:
             yield
             self._db.execute("COMMIT")
         except BaseException:
             self._db.execute("ROLLBACK")
             raise
+        finally:
+            self._in_transaction = False
+
+    def save_with_quality(
+        self,
+        write: Callable[[], SaveResult],
+        result: SnapshotResult | HistoryResult | MarketBarResult,
+        assessment: Assessment,
+        *,
+        evidence: tuple[ConditionEvidence, ...] = (),
+    ) -> SaveResult:
+        with self._lock:
+            staged = replace(
+                assessment,
+                details=assessment.details.copy(),
+                by_rule=assessment.by_rule.copy(),
+                by_severity=assessment.by_severity.copy(),
+            )
+            try:
+                with self._transaction():
+                    saved = write()
+                    staged.after_save(saved)
+                    save_annotation(self._db, result, staged, saved, self._now(), evidence)
+            except duckdb.Error as error:
+                raise StorageError("Запись рыночных данных и оценки качества отменена.") from error
+            assessment.report = staged.report
+            assessment.details = staged.details
+            assessment.by_rule = staged.by_rule
+            assessment.by_severity = staged.by_severity
+            return saved
+
+    def retained_quality_inputs(
+        self, references: set[tuple[str, str]], now: datetime
+    ) -> set[tuple[str, str]]:
+        with self._lock:
+            if self._connection is None or not references:
+                return set()
+            sources, deliveries = zip(*sorted(references), strict=True)
+            try:
+                return set(
+                    self._db.execute(
+                        """
+                    WITH requested AS (SELECT unnest(?::VARCHAR[]) AS source_id,
+                                              unnest(?::VARCHAR[]) AS response_id)
+                    SELECT r.source_id, r.response_id
+                    FROM source_responses r JOIN requested USING (source_id, response_id)
+                    LEFT JOIN effective_retention_deadlines d
+                      ON d.retention_key = retention_key(['response', r.source_id, r.response_id])
+                    WHERE least(r.expires_at, d.expires_at) IS NULL
+                       OR least(r.expires_at, d.expires_at) > ?
+                """,
+                        [list(sources), list(deliveries), now],
+                    ).fetchall()
+                )
+            except duckdb.Error as error:
+                raise StorageError("Не удалось проверить сроки входов оценки качества.") from error
+
+    def read_quality(
+        self,
+        *,
+        source_id: str | None = None,
+        response_id: str | None = None,
+        as_of: datetime | None = None,
+    ) -> tuple[QualityReport, ...]:
+        with self._lock:
+            return read_annotations(
+                self._db,
+                self._now(),
+                source_id,
+                response_id,
+                _INSTANT.validate_python(as_of) if as_of is not None else None,
+            )
 
     def save_snapshot(
         self, result: SnapshotResult, *, evidence: tuple[ConditionEvidence, ...] = ()
@@ -336,6 +418,7 @@ class DuckDBStorage:
                 )
             return SaveResult(
                 status=SaveStatus.NO_UPDATE if snapshot is None else SaveStatus.DUPLICATE,
+                delivery_replayed=True,
                 snapshot_id=previous[1],
                 revision=previous[2],
                 duplicates=len(rows),
@@ -959,6 +1042,7 @@ class DuckDBStorage:
                             )
                         return SaveResult(
                             status=SaveStatus.DUPLICATE,
+                            delivery_replayed=True,
                             duplicates=len(prepared),
                             rejected=response.records_rejected or 0,
                         )
@@ -1071,6 +1155,7 @@ class DuckDBStorage:
                             raise StorageConflictError("Идентификатор исторической доставки занят.")
                         return SaveResult(
                             status=SaveStatus.DUPLICATE,
+                            delivery_replayed=True,
                             duplicates=len(prepared),
                             rejected=response.records_rejected or 0,
                         )

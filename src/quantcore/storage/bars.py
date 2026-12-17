@@ -10,10 +10,10 @@ from pydantic import TypeAdapter
 
 from quantcore.adapters.base import MarketBarResult
 from quantcore.core.bars import BarInput, MarketBar, PriceSemantics, StandardPriceMetric
-from quantcore.core.enums import Completeness
+from quantcore.core.enums import Completeness, PriceDomain
 from quantcore.core.models import DataProvenance
 from quantcore.storage.bar_migration import LEGACY_TRADE_KEY
-from quantcore.storage.base import SaveResult, SaveStatus, StorageConflictError, StorageFilter
+from quantcore.storage.base import OutOfOrderRevisionError, SaveResult, SaveStatus, StorageFilter
 from quantcore.storage.schema import DECIMAL_TYPE, encode_decimal
 
 _BAR_FIELDS = ("open", "high", "low", "close", "volume")
@@ -27,6 +27,7 @@ _EXTRA_FIELDS = (
     "coverage",
     "completeness",
     "inputs",
+    "price_domain",
 )
 BAR_SELECTION = """
     b.source_id, b.market_segment_id, b.instrument_id, b.timeframe,
@@ -85,14 +86,26 @@ def prepare_bars(result: MarketBarResult) -> list[PreparedBar]:
             and bar.price_semantics == PriceSemantics.TRADE_BASED
             and bar.price_metric == StandardPriceMetric.EXECUTED_TRADE
             and bar.aggregation_method is None
+            and bar.price_domain == PriceDomain.POSITIVE
         )
         old_id = _hash(key) if implicit_trade else None
         identity = (
             f"{LEGACY_TRADE_KEY}{old_id}:{bar.quote_currency}"
             if old_id is not None
-            else _hash((*key, *bar.series_dimensions))
+            else _hash(
+                (
+                    *key,
+                    *(
+                        bar.series_dimensions[:-1]
+                        if bar.price_domain == PriceDomain.POSITIVE
+                        else bar.series_dimensions
+                    ),
+                )
+            )
         )
-        amounts = tuple(encode_decimal(getattr(bar, field)) for field in _BAR_FIELDS)
+        amounts = tuple(
+            encode_decimal(getattr(bar, field), signed=field != "volume") for field in _BAR_FIELDS
+        )
         inputs = sorted(
             bar.inputs,
             key=lambda item: (item.provenance.source_id, item.observation_id, item.revision or 0),
@@ -108,6 +121,7 @@ def prepare_bars(result: MarketBarResult) -> list[PreparedBar]:
             coverage,
             bar.completeness,
             _INPUTS.dump_json(tuple(inputs)).decode(),
+            bar.price_domain,
         )
         content = (
             amounts,
@@ -129,7 +143,14 @@ def prepare_bars(result: MarketBarResult) -> list[PreparedBar]:
             PreparedBar(
                 bar,
                 identity,
-                _hash(content if legacy_content else (*content, *extras)),
+                _hash(
+                    content
+                    if legacy_content
+                    else (
+                        *content,
+                        *(extras[:-1] if bar.price_domain == PriceDomain.POSITIVE else extras),
+                    )
+                ),
                 amounts,
                 extras,
                 old_id if legacy_content else None,
@@ -164,7 +185,7 @@ def save_bar_versions(
             revision = previous[1]
         else:
             if previous is not None and previous[3] and not bar.is_closed:
-                raise StorageConflictError("Открытая свеча получена после закрытой версии.")
+                raise OutOfOrderRevisionError("Открытая свеча получена после закрытой версии.")
             revision = previous[1] + 1 if previous else 1
             revisions += int(previous is not None)
             rows.append(

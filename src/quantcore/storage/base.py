@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol, Self
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 
 from quantcore.adapters.base import (
     HistoricalPriceObservation,
@@ -42,6 +42,10 @@ class StorageConflictError(StorageError):
     """Stored identifiers conflict with the incoming data."""
 
 
+class OutOfOrderRevisionError(StorageConflictError):
+    """A superseded observation cannot replace a later revision."""
+
+
 class StoragePrecisionError(StorageError):
     """A value does not fit the exact physical representation."""
 
@@ -64,6 +68,7 @@ class SaveResult(DomainModel):
     duplicates: Count = 0
     rejected: Count = 0
     new_revisions: Count = 0
+    delivery_replayed: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class StorageFilter(DomainModel):

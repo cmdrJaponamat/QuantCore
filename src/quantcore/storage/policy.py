@@ -13,6 +13,7 @@ from quantcore.storage.base import StoragePolicyError
 class StoragePermission(StrEnum):
     RAW = "raw_storage_allowed"
     DERIVED = "derived_data_allowed"
+    STATISTICAL = "statistical_analysis_allowed"
     NORMALIZED = "normalized_storage_allowed"
     ARCHIVE = "historical_archive_allowed"
     EXPORT = "export_allowed"

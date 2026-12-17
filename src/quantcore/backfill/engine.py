@@ -31,8 +31,10 @@ from quantcore.collector.collector import Collector
 from quantcore.collector.errors import ErrorCategory
 from quantcore.collector.models import CollectionMode, CollectionRequest, CollectionStatus
 from quantcore.core.bars import BAR_PERIODS
-from quantcore.core.enums import MarketDataType
+from quantcore.core.enums import Completeness, MarketDataType
 from quantcore.core.models import Instant
+from quantcore.quality.engine import QualityEngine
+from quantcore.quality.models import QualityDecision
 from quantcore.storage.base import BarStorage, HistoryStorage, StorageError
 from quantcore.storage.policy import ConditionEvidence
 
@@ -72,10 +74,12 @@ class BackfillEngine:
         *,
         storage: BarStorage | HistoryStorage | None = None,
         checkpoints: CheckpointStore | None = None,
+        quality: QualityEngine | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.adapter = adapter
         self.checkpoints = checkpoints
+        self.quality = quality
         self.storage = storage
         self.clock = clock
 
@@ -170,7 +174,9 @@ class BackfillEngine:
         directory: int | None,
         evidence: tuple[ConditionEvidence, ...],
     ) -> BackfillReport:
-        runner = Collector(self.adapter, storage=self.storage, clock=self.clock)
+        runner = Collector(
+            self.adapter, storage=self.storage, clock=self.clock, quality=self.quality
+        )
         initial = current.requests
         step = BAR_PERIODS[request.resolution]
         batch_size = min(request.batch_size, limits.max_records)
@@ -252,6 +258,13 @@ class BackfillEngine:
                     if run.retryable or run.error_category == ErrorCategory.STORAGE
                     else BackfillStatus.FAILED
                 )
+                if run.quality and run.quality.decision == QualityDecision.REJECTED:
+                    current = current.model_copy(
+                        update={
+                            "failed_quality_rejections": current.failed_quality_rejections
+                            + (run.quality.rejected or 0)
+                        }
+                    )
                 reason = (run.error_category,) if run.error_category else ()
                 break
             if request.mode == CollectionMode.PERSIST and run.save_status is None:
@@ -277,6 +290,13 @@ class BackfillEngine:
                 stored=run.records_saved,
                 duplicates=run.duplicate_count,
                 revisions=run.revision_count,
+                observations_with_warnings=run.quality.accepted_with_warnings
+                if run.quality
+                else None,
+                unknown_coverage=run.quality.completeness == Completeness.UNKNOWN
+                if run.quality
+                else None,
+                duplicate_deliveries=run.quality.duplicate_deliveries if run.quality else None,
                 partial=run.status == CollectionStatus.PARTIAL
                 and (
                     (current.cursor is None and run.next_cursor is None)
@@ -391,6 +411,15 @@ class BackfillEngine:
             observations_received=_optional_sum(page.received for page in pages),
             observations_accepted=sum(page.accepted for page in pages),
             observations_rejected=_optional_sum(page.rejected for page in pages),
+            observations_with_warnings=_optional_sum(
+                page.observations_with_warnings for page in pages
+            ),
+            quality_rejected_on_failed_pages=current.failed_quality_rejections,
+            unknown_coverage_pages=_optional_sum(
+                None if page.unknown_coverage is None else int(page.unknown_coverage)
+                for page in pages
+            ),
+            duplicate_deliveries=_optional_sum(page.duplicate_deliveries for page in pages),
             observations_stored=_optional_sum(page.stored for page in pages),
             duplicate_count=_optional_sum(page.duplicates for page in pages),
             revision_count=_optional_sum(page.revisions for page in pages),

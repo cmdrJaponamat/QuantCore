@@ -5,12 +5,13 @@ from datetime import datetime
 from duckdb import DuckDBPyConnection
 
 from quantcore.storage.base import StoragePolicyError
-from quantcore.storage.schema import BARS_DDL, DDL, HISTORY_DDL, RETENTION_DDL
+from quantcore.storage.schema import BARS_DDL, DDL, HISTORY_DDL, QUALITY_DDL, RETENTION_DDL
 
 
 def install_retention(db: DuckDBPyConnection) -> None:
     db.execute(RETENTION_DDL)
     db.execute(HISTORY_DDL)
+    db.execute(QUALITY_DDL)
     prepare_retention_views(db)
 
 
@@ -49,6 +50,13 @@ def prepare_retention_views(db: DuckDBPyConnection) -> None:
             ON receipt.retention_key = retention_key(
                 ['response', h.source_id, h.first_response_id]
             );
+        CREATE OR REPLACE TEMP VIEW quality_deadlines AS
+        SELECT a.* EXCLUDE (expires_at), least(a.expires_at, (
+            SELECT min(d.expires_at) FROM unnest(a.dependencies) k(key)
+            JOIN effective_retention_deadlines d ON d.retention_key = k.key
+        )) AS expires_at
+        FROM quality_assessments a
+        JOIN source_responses r USING (source_id, response_id);
     """)
 
 
@@ -77,7 +85,8 @@ def migrate_retention(db: DuckDBPyConnection, version: int) -> None:
         """)
         db.execute(BARS_DDL)
         db.execute("""
-            INSERT INTO market_bars FROM old_bars;
+            ALTER TABLE market_bars ADD COLUMN price_domain VARCHAR DEFAULT 'POSITIVE';
+            INSERT INTO market_bars BY NAME FROM old_bars;
             INSERT INTO bar_deliveries FROM old_deliveries;
             DROP TABLE old_bars;
             DROP TABLE old_deliveries;

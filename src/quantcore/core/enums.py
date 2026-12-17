@@ -46,6 +46,12 @@ class VariantScope(StrEnum):
     UNKNOWN = "UNKNOWN"
 
 
+class PriceDomain(StrEnum):
+    POSITIVE = "POSITIVE"
+    NON_NEGATIVE = "NON_NEGATIVE"
+    SIGNED = "SIGNED"
+
+
 class PriceBasis(StrEnum):
     PER_UNIT = "PER_UNIT"
     PER_LOT = "PER_LOT"

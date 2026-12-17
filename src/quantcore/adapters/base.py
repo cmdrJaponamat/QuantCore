@@ -413,6 +413,7 @@ class MarketBarResult(AdapterResult):
                 or bar.timeframe != self.timeframe
                 or bar.instrument_id != item.instrument_id
                 or bar.quote_currency != item.quote_asset
+                or bar.price_domain != item.price_domain
                 or bar.volume_unit not in (None, item.unit_of_measure)
                 or bar.instrument_variant_id not in variants | {None}
                 or bar.price_semantics is None

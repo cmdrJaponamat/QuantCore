@@ -6,7 +6,7 @@ from typing import Self
 
 from pydantic import Field, StrictBool, model_validator
 
-from quantcore.core.enums import Completeness, Resolution
+from quantcore.core.enums import Completeness, PriceDomain, Resolution
 from quantcore.core.models import (
     Amount,
     Count,
@@ -16,6 +16,7 @@ from quantcore.core.models import (
     Id,
     Instant,
     Revision,
+    SignedAmount,
 )
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -66,11 +67,14 @@ class MarketBar(DomainModel):
     timeframe: Resolution
     open_time: Instant
     close_time: Instant
-    open: Amount
-    high: Amount
-    low: Amount
-    close: Amount
+    open: SignedAmount
+    high: SignedAmount
+    low: SignedAmount
+    close: SignedAmount
     volume: Amount | None = None
+    price_domain: PriceDomain = Field(
+        default=PriceDomain.POSITIVE, exclude_if=lambda value: value == PriceDomain.POSITIVE
+    )
     quote_currency: Id
     volume_unit: Id | None = None
     is_closed: StrictBool
@@ -97,6 +101,7 @@ class MarketBar(DomainModel):
             self.price_semantics,
             self.price_metric,
             self.aggregation_method,
+            self.price_domain,
         )
 
     @model_validator(mode="after")
@@ -106,9 +111,12 @@ class MarketBar(DomainModel):
             or self.close_time - self.open_time != BAR_PERIODS[self.timeframe]
         ):
             raise ValueError("свеча должна соответствовать границам таймфрейма UTC")
-        if not 0 < self.low <= min(self.open, self.close) <= max(
-            self.open, self.close
-        ) <= self.high or (self.observation_count == 1 and self.low != self.high):
+        if (
+            not self.low <= min(self.open, self.close) <= max(self.open, self.close) <= self.high
+            or (self.observation_count == 1 and self.low != self.high)
+            or (self.price_domain == PriceDomain.POSITIVE and self.low <= 0)
+            or (self.price_domain == PriceDomain.NON_NEGATIVE and self.low < 0)
+        ):
             raise ValueError("недопустимый диапазон OHLC")
         if (
             self.received_at < self.open_time

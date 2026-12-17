@@ -22,6 +22,7 @@ from quantcore.config import Settings
 from quantcore.core.enums import MarketDataType, Resolution
 from quantcore.core.errors import AdapterError
 from quantcore.logging_config import configure_logging
+from quantcore.quality.engine import QualityEngine
 from quantcore.storage.base import StorageError
 from quantcore.storage.duckdb import DuckDBStorage
 
@@ -112,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
             engine = BackfillEngine(
                 adapter,
                 storage=storage,
+                quality=QualityEngine(settings.quality),
                 checkpoints=CheckpointStore(directory) if directory else None,
             )
             report = engine.run(request)

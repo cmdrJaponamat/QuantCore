@@ -10,6 +10,7 @@ from quantcore.adapters.base import HistoryRequest, MarketBarRequest, SnapshotRe
 from quantcore.collector.errors import ErrorCategory
 from quantcore.core.enums import MarketDataType, Resolution, SnapshotStatus
 from quantcore.core.models import Count, DomainModel, HttpStatus, Id, Instant, Label, Revision
+from quantcore.quality.models import QualityReport
 from quantcore.storage.base import SaveStatus
 
 
@@ -88,6 +89,7 @@ class CollectionRun(DomainModel):
     revision: Revision | None = None
     source_response_id: Id | None = None
     raw_status: RawStatus = RawStatus.SKIPPED
+    quality: QualityReport | None = Field(default=None, exclude_if=lambda value: value is None)
     bronze_archive_id: Id | None = None
     error_category: ErrorCategory | None = None
     safe_error_message: Label | None = None

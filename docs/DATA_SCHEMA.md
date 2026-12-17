@@ -67,7 +67,7 @@ TASK-002 · Версия логической схемы `1.0-draft` · Осно
 
 | Сущность | Ключи и обязательные поля | Необязательные поля и ограничения |
 | --- | --- | --- |
-| `CollectionRun` | `run_id: Id`, `source_id: Id`, `source_market_mapping_id: Id`, `collection_mode: DRY_RUN/PERSIST`, `started_at/finished_at: Instant`, `duration: timedelta`, `status: SUCCESS/NO_UPDATE/EMPTY/PARTIAL/POLICY_BLOCKED/FAILED` | `market_segment_id: Id?`, `snapshot_status`, `save_status`, `records_received/records_validated/records_rejected/records_saved/duplicate_count/revision_count: Count?`, ссылки на снимок, ревизию и исходный ответ, статус Bronze и безопасные сведения об ошибке. Тип операции в TASK-007 — разовое получение текущего снимка. Разные типы исторических запусков будут описаны при реализации. [Семантика отчёта](tasks/TASK-007.md) |
+| `CollectionRun` | `run_id: Id`, `source_id: Id`, `source_market_mapping_id: Id`, `collection_mode: DRY_RUN/PERSIST`, `started_at/finished_at: Instant`, `duration: timedelta`, `status: SUCCESS/NO_UPDATE/EMPTY/PARTIAL/POLICY_BLOCKED/FAILED` | `market_segment_id: Id?`, `snapshot_status`, `save_status`, `records_received/records_validated/records_rejected/records_saved/duplicate_count/revision_count: Count?`, ссылки на снимок, ревизию и исходный ответ, статус Bronze и безопасные сведения об ошибке. Поддерживаются снимки, свечи и исторические агрегаты. Отчёт качества включён в CollectionRun. [Семантика отчёта](tasks/TASK-007.md) |
 | `SourceResponse` | PK `response_id: Id`, FK `run_id: Id`, `endpoint`, очищенные параметры, `requested_at: Instant`, `status` транспорта/HTTP | `received_at: Instant?`, `http_status?`, `api_version?`, `etag?`, `source_fields?`, `source_snapshot_at?`, `source_reported_at?`, `raw_checksum?`, `raw_reference?`. Ошибки до получения тела допускают незаполненный `received_at`. |
 | `DataQualityIssue` | PK `issue_id: Id`, FK `source_id: Id`, `affected_entity` — тип и ID записи либо исходный scope для ещё не созданного наблюдения, `issue_type`, `severity: INFO/WARNING/ERROR/CRITICAL`, `detected_at: Instant`, безопасный `details`, `resolution_status: OPEN/ACKNOWLEDGED/RESOLVED/DISMISSED` | `run_id: Id?` для проверки после сбора, `rule_code?`, `rule_version?`, `resolved_at?`. Категории включают пропуск, устаревание, невалидность, неоднозначное сопоставление, аномалию, изменение схемы и неполное покрытие. Подозрительная цена сама по себе не основание для удаления. |
 
@@ -78,7 +78,7 @@ TASK-002 · Версия логической схемы `1.0-draft` · Осно
 | Статус | Сущности |
 | --- | --- |
 | `REQUIRED_FOR_MVP` | `Market`, `MarketSegment`, `DataSource`, `SourceMarketMapping`, `Instrument`, `InstrumentVariant`, `SourceInstrumentMapping`, `MarketSnapshot`, `MarketOfferSnapshot`, `MarketBar`, `CollectionRun`, `SourceResponse`, `Provenance`, `DataUsagePolicy`, `DataQualityStatus`. |
-| `REQUIRED_LATER_IN_PHASE_1` | `HistoricalPriceObservation` при backfill, `DataQualityIssue` для полноценного контроля качества, автоматический жизненный цикл данных и интеграция расписаний. |
+| `REQUIRED_LATER_IN_PHASE_1` | `HistoricalPriceObservation` при backfill, `DataQualityIssue` для полноценного контроля качества, интеграция расписаний. |
 | `FUTURE_EXTENSION` | `AuctionListing`, `OfferDepthSnapshot` и вложенный `PriceLevel`, `OrderBookSnapshot`, `ExecutedTrade`, `DerivedMarketMetric` как отдельный поток расчётных значений. |
 
 В MVP `provider_market_price` хранится с именованным определением прямо в агрегате. Отдельная подсистема расчётных метрик не нужна для сохранения `mkt`. `MarketObservation` и `ObservationContext` обозначают общую роль и схему композиции, не самостоятельные сущности для реализации. Для первого сборщика достаточно конфигураций рынка и соответствий, типизированного текущего агрегата, простой валидации, учёта запусков и ссылок на происхождение и политику. Никакой новый источник не обязан предоставлять все типы данных.
@@ -211,3 +211,12 @@ TASK-028 вводит общее представление наблюдений
 | Event confirmation | Отдельное подтверждение или опровержение с источником и временем. Повтор одной синдицированной заметки сам по себе не даёт независимого подтверждения. |
 
 Идемпотентность доставки опирается на источник, внешний ID и версию. Группировка использует тип, акторов, период, географию, конкретные значения и признаки происхождения. Сходство заголовков может сужать поиск кандидатов. Решение о слиянии учитывает несовместимые значения и несколько близких событий. Point-in-time срез восстанавливает версии связей и состав кластера, доступные тогда, с сохранением последующих уточнений. [Контуры обработки](ARCHITECTURE.md#подсистема-внешних-событий)
+
+
+## Оценки качества в DuckDB v6
+
+Миграция v5 добавляет `quality_assessments` и поле `market_bars.price_domain`. Для свечей прежнего контракта тип цены `POSITIVE` сохраняет старые идентичности и отпечатки. Явные `NON_NEGATIVE` и `SIGNED` задаются по инструменту и входят в идентичность ряда. Проверка порядка OHLC действует для каждого диапазона. Торговый объём и показатели количества остаются неотрицательными. NULL и ноль хранятся отдельно.
+
+`QualityReport` хранит ID оценки, источник, рынок, тип данных, режим, время оценки и cutoff, версию и отпечаток конфигурации, решение, полноту, свежесть, числовые итоги и Findings. `QualityFinding` хранит стабильные коды измерения, правила и результата, версию правила, серьёзность, технический ID и фактическую ревизию наблюдения, время и при наличии число элементов. Сырые ответы и исходные числовые рыночные значения в аннотацию не входят. Счётчики неизвестной полноты и свежести допускают NULL. Число принятых без предупреждений и число принятых с предупреждениями указываются отдельно. Лимит подробностей не уменьшает агрегированные счётчики.
+
+Аннотация ссылается на доставку, а для статистического предупреждения также на использованные исходные доставки. Смена правила создаёт отдельную оценку. Действующий дедлайн охватывает аннотацию и её входы. `read_quality` применяет текущее истечение и фильтр as-of, Retention удаляет истёкшие записи и ссылки на удалённые доставки. [ADR-009](decisions/ADR-009-market-data-quality.md)

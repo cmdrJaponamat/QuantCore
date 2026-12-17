@@ -32,6 +32,7 @@ from quantcore.core.enums import (
     ObservationState,
     ObservationTimeBasis,
     PriceBasis,
+    PriceDomain,
     QualitySeverity,
     Resolution,
     SourceStatus,
@@ -51,6 +52,9 @@ def _decimal_input(value: object) -> object:
     if isinstance(value, bool) or not isinstance(value, (Decimal, int, str)):
         raise ValueError("передайте Decimal, целое число или точную десятичную строку")
     return value
+
+
+type SignedAmount = Annotated[Decimal, BeforeValidator(_decimal_input), Field(allow_inf_nan=False)]
 
 
 type Amount = Annotated[Decimal, BeforeValidator(_decimal_input), Field(ge=0, allow_inf_nan=False)]
@@ -202,6 +206,9 @@ class Instrument(DomainModel):
     name: Label | None = None
     base_asset: Id | None = None
     quote_asset: Id | None = None
+    price_domain: PriceDomain = Field(
+        default=PriceDomain.POSITIVE, exclude_if=lambda value: value == PriceDomain.POSITIVE
+    )
     metadata: dict[str, JsonValue] = Field(default_factory=dict)
 
     @model_validator(mode="after")
