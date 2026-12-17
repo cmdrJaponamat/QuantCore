@@ -32,6 +32,8 @@ from quantcore.collector.errors import ErrorCategory
 from quantcore.collector.models import CollectionMode, CollectionRequest, CollectionStatus
 from quantcore.core.bars import BAR_PERIODS
 from quantcore.core.enums import Completeness, MarketDataType
+from quantcore.core.execution import bounded_deadline
+from quantcore.core.execution import checkpoint as execution_checkpoint
 from quantcore.core.models import Instant
 from quantcore.quality.engine import QualityEngine
 from quantcore.quality.models import QualityDecision
@@ -87,10 +89,16 @@ class BackfillEngine:
         return _CLOCK.validate_python(self.clock())
 
     def run(
-        self, request: BackfillRequest, *, evidence: tuple[ConditionEvidence, ...] = ()
+        self,
+        request: BackfillRequest,
+        *,
+        evidence: tuple[ConditionEvidence, ...] = (),
+        checkpoint_id: str | None = None,
     ) -> BackfillReport:
         started = self._now()
-        job_id = request.resume_id or uuid4().hex
+        if checkpoint_id is not None and (request.resume_id is not None or not self.checkpoints):
+            raise StorageError("REQUIRES_SCHEDULER_CHECKPOINT")
+        job_id = request.resume_id or checkpoint_id or uuid4().hex
         identity = _identity(request)
         if request.resume_id is not None and self.checkpoints is None:
             raise StorageError("Возобновление требует каталога контрольных точек.")
@@ -142,7 +150,15 @@ class BackfillEngine:
         with (
             self.checkpoints.locked(job_id) if self.checkpoints else nullcontext(None) as directory
         ):
-            if request.resume_id is not None:
+            if (
+                self.checkpoints
+                and directory is not None
+                and (
+                    request.resume_id is not None
+                    or checkpoint_id is not None
+                    and self.checkpoints.exists(directory, job_id)
+                )
+            ):
                 checkpoint = self.checkpoints.load(directory, job_id)
                 if checkpoint.request_identity != identity:
                     raise StorageError("Контрольная точка не соответствует запросу импорта.")
@@ -183,6 +199,7 @@ class BackfillEngine:
         reason: tuple[BackfillCode | ErrorCategory, ...] = ()
         status = BackfillStatus.INTERRUPTED
         while current.next_start is not None:
+            execution_checkpoint()
             now = self._now()
             if current.next_not_before is not None and now < current.next_not_before:
                 reason = (BackfillCode.RATE_WAIT,)
@@ -246,7 +263,7 @@ class BackfillEngine:
                     update={
                         "next_not_before": max(
                             current.next_not_before or run.finished_at,
-                            run.finished_at + run.retry_after,
+                            bounded_deadline(run.finished_at, run.retry_after),
                         )
                     }
                 )
@@ -265,7 +282,13 @@ class BackfillEngine:
                             + (run.quality.rejected or 0)
                         }
                     )
-                reason = (run.error_category,) if run.error_category else ()
+                reason = (
+                    (ErrorCategory.SOURCE_TIMEOUT,)
+                    if run.timed_out
+                    else (run.error_category,)
+                    if run.error_category
+                    else ()
+                )
                 break
             if request.mode == CollectionMode.PERSIST and run.save_status is None:
                 status = BackfillStatus.FAILED

@@ -48,6 +48,7 @@ from quantcore.core.errors import (
     InvalidResponseError,
     RateLimitError,
     SchemaMismatchError,
+    SourceTimeoutError,
     SourceUnavailableError,
     UnsupportedOperationError,
 )
@@ -107,6 +108,7 @@ class CCXTMarketAdapter(MarketDataAdapter):
             else KrakenExact({"timeout": self.config.timeout_ms, "enableRateLimit": True})
         )
         self._owns_exchange = exchange is None
+        self.guards_transport_requests = exchange is None or isinstance(exchange, KrakenExact)
         self._markets: Mapping | None = None
         self.market = Market(
             market_id=f"crypto:{venue}",
@@ -198,6 +200,8 @@ class CCXTMarketAdapter(MarketDataAdapter):
             ) from None
         except (ccxt.AuthenticationError, ccxt.PermissionDenied):
             raise AuthenticationError(**fields) from None
+        except ccxt.RequestTimeout:
+            raise SourceTimeoutError(**fields) from None
         except ccxt.NetworkError:
             raise SourceUnavailableError(**fields) from None
         except ccxt.NotSupported:

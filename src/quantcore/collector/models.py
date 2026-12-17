@@ -9,7 +9,16 @@ from pydantic import Field, StrictBool, model_validator
 from quantcore.adapters.base import HistoryRequest, MarketBarRequest, SnapshotRequest
 from quantcore.collector.errors import ErrorCategory
 from quantcore.core.enums import MarketDataType, Resolution, SnapshotStatus
-from quantcore.core.models import Count, DomainModel, HttpStatus, Id, Instant, Label, Revision
+from quantcore.core.models import (
+    Count,
+    DomainModel,
+    HttpStatus,
+    Id,
+    Instant,
+    Label,
+    Revision,
+    SnapshotIdentity,
+)
 from quantcore.quality.models import QualityReport
 from quantcore.storage.base import SaveStatus
 
@@ -86,6 +95,7 @@ class CollectionRun(DomainModel):
     duplicate_count: Count | None = None
     revision_count: Count | None = None
     snapshot_id: Id | None = None
+    snapshot_identity: SnapshotIdentity | None = Field(default=None, exclude_if=lambda v: v is None)
     revision: Revision | None = None
     source_response_id: Id | None = None
     raw_status: RawStatus = RawStatus.SKIPPED
@@ -93,6 +103,7 @@ class CollectionRun(DomainModel):
     bronze_archive_id: Id | None = None
     error_category: ErrorCategory | None = None
     safe_error_message: Label | None = None
+    timed_out: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     retryable: StrictBool | None = None
     retry_after: Annotated[timedelta, Field(ge=timedelta(0))] | None = None
     http_status: HttpStatus | None = None

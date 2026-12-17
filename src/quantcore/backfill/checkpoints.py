@@ -41,6 +41,14 @@ class CheckpointStore:
                 "Контрольная точка недоступна или задание уже выполняется."
             ) from error
 
+    def exists(self, directory: int, job_id: str) -> bool:
+        job_id = _JOB_ID.validate_python(job_id)
+        try:
+            os.stat(f"{job_id}.json", dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        return True
+
     def load(self, directory: int, job_id: str) -> BackfillCheckpoint:
         job_id = _JOB_ID.validate_python(job_id)
         try:

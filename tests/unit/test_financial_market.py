@@ -1147,3 +1147,135 @@ def test_v5_quality_migration_preserves_bars_and_observations(tmp_path, market):
         assert storage.read_bars() == before
         assert storage.read_bars()[0].price_domain == PriceDomain.POSITIVE
         assert storage.read_quality() == ()
+
+
+def test_scheduled_auction_trade_bars_retry_and_retention_share_duckdb(tmp_path, market):
+    from quantcore.adapters.synthetic import SyntheticScenario
+    from quantcore.scheduler.engine import Scheduler
+    from quantcore.scheduler.models import (
+        CollectionJob,
+        JobDefinition,
+        JobSchedule,
+        JobStatus,
+        ProviderBudget,
+        RateLimit,
+        RetentionJob,
+        RetryPolicy,
+        SchedulerSettings,
+    )
+    from quantcore.scheduler.operations import collection_executor, retention_executor
+    from quantcore.scheduler.state import StateStore
+
+    crypto, _, moments = market
+    moments[0] = OPEN
+    finance = SyntheticBars(crypto)
+    auction = SyntheticAdapter(observed_at=OPEN - timedelta(seconds=2))
+    offers = CollectionJob(source_id=auction.source.source_id, mode="PERSIST")
+    bars = CollectionJob(
+        source_id=finance.source.source_id,
+        mode="PERSIST",
+        symbol=SYMBOL,
+        timeframe="1h",
+        limit=1,
+    )
+    cleanup = RetentionJob()
+    config = SchedulerSettings(
+        providers={
+            provider: ProviderBudget(rate=RateLimit(requests=1, window_seconds=1))
+            for provider in ("auction", "spot")
+        },
+        jobs=(
+            JobDefinition(
+                job_id="offers",
+                execution=offers,
+                provider="auction",
+                request_limit=1,
+                schedule=JobSchedule(interval_seconds=3 * 3600),
+                timeout_seconds=30,
+                retry=RetryPolicy(
+                    max_attempts=2,
+                    initial_delay_seconds=5400,
+                    max_delay_seconds=5400,
+                    budget_seconds=7200,
+                ),
+            ),
+            JobDefinition(
+                job_id="trade-bars",
+                execution=bars,
+                provider="spot",
+                request_limit=1,
+                schedule=JobSchedule(interval_seconds=2 * 3600),
+                timeout_seconds=30,
+            ),
+            JobDefinition(
+                job_id="retention",
+                execution=cleanup,
+                priority=10,
+                schedule=JobSchedule(interval_seconds=3600),
+                timeout_seconds=30,
+            ),
+        ),
+    )
+
+    def clock():
+        return moments[0]
+
+    with (
+        StateStore(tmp_path / "ops.sqlite") as state,
+        DuckDBStorage(tmp_path / "shared.duckdb", clock=clock) as storage,
+    ):
+        scheduler = Scheduler(
+            config,
+            state,
+            {
+                "offers": collection_executor(
+                    offers, auction, auction.market_mapping, clock=clock, storage=storage
+                ),
+                "trade-bars": collection_executor(
+                    bars, finance, finance.market_mapping, clock=clock, storage=storage
+                ),
+                "retention": retention_executor(cleanup, storage),
+            },
+            clock=clock,
+            steady=lambda: (clock() - OPEN).total_seconds(),
+        )
+
+        def finish():
+            reports = list(scheduler.tick())
+            while scheduler.in_flight:
+                assert scheduler.wait_for_progress(3)
+                reports.extend(scheduler.tick())
+            return {report.job_id: report for report in reports}
+
+        try:
+            initial = finish()
+            assert initial["offers"].outcome.records_saved == 3
+            assert initial["trade-bars"].outcome.records_saved == 1
+            assert initial["retention"].status == JobStatus.SUCCESS
+            moments[0] = OPEN + 2 * HOUR
+            second = finish()
+            assert set(second) == {"trade-bars", "retention"}
+            assert second["trade-bars"].outcome.records_saved == 1
+            assert storage.read_bars(StorageFilter(as_of=OPEN))[0].is_closed is False
+            (closed,) = storage.read_bars()
+            assert closed.is_closed and closed.revision == 2
+            assert closed.price_semantics == PriceSemantics.TRADE_BASED
+            auction._scenario = SyntheticScenario.TEMPORARY_ERROR
+            moments[0] = OPEN + 3 * HOUR
+            outage = finish()
+            assert outage["offers"].status == JobStatus.RETRY_WAIT
+            assert outage["offers"].next_attempt_at == OPEN + timedelta(hours=4.5)
+            assert outage["retention"].status == JobStatus.SUCCESS
+            moments[0] = OPEN + 4 * HOUR
+            during_backoff = finish()
+            assert during_backoff["trade-bars"].outcome.duplicates == 1
+            assert during_backoff["retention"].status == JobStatus.SUCCESS
+            auction._scenario = SyntheticScenario.FULL
+            moments[0] = OPEN + timedelta(hours=4.5)
+            recovered = finish()["offers"]
+            assert recovered.status == JobStatus.NO_UPDATE and recovered.attempt == 2
+            assert storage.get_storage_stats().observations == 3
+            assert len(storage.read_bars()) == 1
+            assert storage.read_quality()
+        finally:
+            scheduler.shutdown()

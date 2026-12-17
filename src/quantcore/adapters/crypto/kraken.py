@@ -1,11 +1,28 @@
 """Kraken wire details kept behind CCXT's public unified methods."""
 
 from typing import Any
+from urllib.parse import urlsplit
 
 import ccxt
 
+from quantcore.core.execution import before_request
+
 
 class KrakenExact(ccxt.kraken):
+    def fetch(self, url, method="GET", headers=None, body=None):
+        remaining = before_request(urlsplit(url).path)
+        if remaining is None:
+            return super().fetch(url, method, headers, body)
+        original = self.timeout
+        redirects = self.session.max_redirects
+        try:
+            self.session.max_redirects = 0
+            self.timeout = min(original, max(1, int(remaining * 1000)))
+            return super().fetch(url, method, headers, body)
+        finally:
+            self.timeout = original
+            self.session.max_redirects = redirects
+
     def parse_ohlcv(self, ohlcv: Any, market: Any = None) -> list:
         # Kraken returns [Unix seconds, O, H, L, C, VWAP, base volume, trade count].
         if (

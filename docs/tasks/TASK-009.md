@@ -1,6 +1,6 @@
 # TASK-009 — Market Data Quality Engine
 
-**Статус — REVIEW.** TASK-008 и Master Roadmap Revision II приняты владельцем и имеют статус DONE. TASK-001 остаётся BLOCKED. TASK-012 остаётся REVIEW до проверки независимых расписаний в TASK-010.
+**Статус — DONE.** Владелец принял реализацию из коммита `a4ecea91718a4e5c223baa501832c8bdadddcfdd`. TASK-001 остаётся BLOCKED. [Проверка расписаний TASK-010](TASK-010.md)
 
 ## Приёмка
 

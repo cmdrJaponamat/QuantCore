@@ -200,6 +200,12 @@ class DuckDBStorage:
                 self._connection = None
 
     @contextmanager
+    def write_scope(self) -> Iterator[None]:
+        """Coordinate Bronze/Silver publication with retention on this writer."""
+        with self._lock:
+            yield
+
+    @contextmanager
     def _transaction(self) -> Iterator[None]:
         if self._in_transaction:
             yield

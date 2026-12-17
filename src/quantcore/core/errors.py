@@ -52,6 +52,10 @@ class SourceUnavailableError(AdapterError):
     retryable = True
 
 
+class SourceTimeoutError(SourceUnavailableError):
+    description = "Истёк таймаут запроса к источнику."
+
+
 class InvalidResponseError(AdapterError):
     description = "Источник вернул некорректный ответ."
 

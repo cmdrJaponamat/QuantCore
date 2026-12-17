@@ -436,6 +436,8 @@ class HealthCheckResult(DomainModel):
 class MarketDataAdapter(ABC):
     """Require source metadata. Optional operations have consistent failure defaults."""
 
+    guards_transport_requests = False
+
     @property
     @abstractmethod
     def source(self) -> DataSource: ...

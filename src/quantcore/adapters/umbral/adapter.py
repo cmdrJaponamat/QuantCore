@@ -80,6 +80,8 @@ _MARKET_PRICE_METHOD = "umbral-mkt-cheapest-15pct-units"
 
 
 class UmbralMarketAdapter(MarketDataAdapter):
+    guards_transport_requests = True
+
     def __init__(
         self,
         config: UmbralSettings | None = None,

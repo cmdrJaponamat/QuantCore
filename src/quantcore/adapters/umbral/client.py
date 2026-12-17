@@ -17,8 +17,10 @@ from quantcore.core.errors import (
     ConfigurationError,
     InvalidResponseError,
     RateLimitError,
+    SourceTimeoutError,
     SourceUnavailableError,
 )
+from quantcore.core.execution import before_request
 from quantcore.core.models import SourceResponse
 
 
@@ -35,6 +37,7 @@ class UmbralClient:
         clock: Callable[[], datetime],
     ) -> None:
         self._clock = clock
+        self._config = config
         self._http = httpx.Client(
             base_url=str(config.base_url),
             timeout=httpx.Timeout(config.read_timeout, connect=config.connect_timeout),
@@ -50,10 +53,20 @@ class UmbralClient:
     ) -> tuple[object, SourceResponse]:
         if self._http.is_closed:
             raise ConfigurationError(source_id=SOURCE_ID, operation=operation)
+        remaining = before_request(f"/{endpoint}")
         started = perf_counter()
         requested_at = self._clock()
         try:
-            response = self._http.get(endpoint, params=params)
+            if remaining is None:
+                response = self._http.get(endpoint, params=params)
+            else:
+                timeout = httpx.Timeout(
+                    min(self._config.read_timeout, remaining),
+                    connect=min(self._config.connect_timeout, remaining),
+                )
+                response = self._http.get(endpoint, params=params, timeout=timeout)
+        except httpx.TimeoutException:
+            raise SourceTimeoutError(source_id=SOURCE_ID, operation=operation) from None
         except httpx.DecodingError:
             raise InvalidResponseError(source_id=SOURCE_ID, operation=operation) from None
         except httpx.RequestError:
@@ -70,7 +83,9 @@ class UmbralClient:
                 http_status=status,
                 retry_after=parse_retry_after(response.headers.get("Retry-After"), received_at),
             )
-        if status in (408, 425) or 500 <= status <= 599:
+        if status == 408:
+            raise SourceTimeoutError(source_id=SOURCE_ID, operation=operation, http_status=status)
+        if status == 425 or 500 <= status <= 599:
             raise SourceUnavailableError(
                 source_id=SOURCE_ID, operation=operation, http_status=status
             )

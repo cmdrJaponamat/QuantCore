@@ -3,6 +3,7 @@
 import logging
 from collections import deque
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -41,9 +42,11 @@ from quantcore.core.errors import (
     InvalidResponseError,
     RateLimitError,
     SchemaMismatchError,
+    SourceTimeoutError,
     SourceUnavailableError,
     UnsupportedOperationError,
 )
+from quantcore.core.execution import before_request, checkpoint
 from quantcore.core.models import Instant, SnapshotIdentity
 from quantcore.quality.engine import QualityEngine
 from quantcore.quality.models import QualityCode, QualityDecision, QualityDimension, QualityRule
@@ -212,15 +215,22 @@ class Collector:
             if isinstance(market_request, MarketBarRequest):
                 if market_request.timeframe not in capabilities.bar_resolutions:
                     raise UnsupportedOperationError(source_id=source.source_id, operation=operation)
+                if not self._adapter.guards_transport_requests:
+                    before_request(operation.value)
                 fetched = self._adapter.fetch_bars(market_request)
             elif isinstance(market_request, HistoryRequest):
                 if market_request.resolution not in capabilities.history_resolutions:
                     raise UnsupportedOperationError(source_id=source.source_id, operation=operation)
+                if not self._adapter.guards_transport_requests:
+                    before_request(operation.value)
                 fetched = self._adapter.fetch_history(market_request)
             else:
                 if not capabilities.supports_snapshot:
                     raise UnsupportedOperationError(source_id=source.source_id, operation=operation)
+                if not self._adapter.guards_transport_requests:
+                    before_request(operation.value)
                 fetched = self._adapter.fetch_snapshot(market_request)
+            checkpoint()
             result = _validate_result(fetched, market_request, source.source_type)
             self._quality.assess(
                 assessment,
@@ -268,41 +278,46 @@ class Collector:
                     raw_status = RawStatus.UNAVAILABLE
                 self._authorize_persistence(result, raw=raw, evidence=evidence)
 
-                if raw:
-                    assert self._raw_archive is not None
-                    raw_stage = True
-                    receipt = self._raw_archive.save(result, evidence=evidence)
-                    raw_status = RawStatus.PENDING_SILVER
-                    if receipt.expires_at is not None:
-                        raise StoragePolicyError("Архиву требуется автоматическое удаление.")
-                    result = result.model_copy(
-                        update={
-                            "response": result.response.model_copy(
-                                update={"bronze_archive_id": receipt.archive_id}
-                            ),
-                        }
-                    )
-                    raw_stage = False
-                storage.initialize()
+                write_scope = getattr(storage, "write_scope", nullcontext)
+                with write_scope():
+                    checkpoint()
+                    if raw:
+                        assert self._raw_archive is not None
+                        raw_stage = True
+                        receipt = self._raw_archive.save(result, evidence=evidence)
+                        raw_status = RawStatus.PENDING_SILVER
+                        if receipt.expires_at is not None:
+                            raise StoragePolicyError("Архиву требуется автоматическое удаление.")
+                        result = result.model_copy(
+                            update={
+                                "response": result.response.model_copy(
+                                    update={"bronze_archive_id": receipt.archive_id}
+                                ),
+                            }
+                        )
+                        raw_stage = False
+                    storage.initialize()
 
-                def write():
-                    outcome = save_method(result, evidence=evidence)
-                    if (outcome.status == SaveStatus.NO_UPDATE) != (
-                        result_status == SnapshotStatus.NO_UPDATE
-                    ) or outcome.observations_written + outcome.duplicates != len(
-                        result.observations
-                    ):
-                        raise StorageError("Отчёт записи не согласован с полученным результатом.")
-                    return outcome
+                    def write():
+                        outcome = save_method(result, evidence=evidence)
+                        if (outcome.status == SaveStatus.NO_UPDATE) != (
+                            result_status == SnapshotStatus.NO_UPDATE
+                        ) or outcome.observations_written + outcome.duplicates != len(
+                            result.observations
+                        ):
+                            raise StorageError(
+                                "Отчёт записи не согласован с полученным результатом."
+                            )
+                        return outcome
 
-                save_quality = getattr(storage, "save_with_quality", None)
-                if self._quality.settings.persist_annotations and callable(save_quality):
-                    saved = save_quality(write, result, assessment, evidence=evidence)
-                else:
-                    saved = write()
-                    assessment.after_save(saved)
-                if receipt is not None:
-                    raw_status = RawStatus.LINKED
+                    save_quality = getattr(storage, "save_with_quality", None)
+                    if self._quality.settings.persist_annotations and callable(save_quality):
+                        saved = save_quality(write, result, assessment, evidence=evidence)
+                    else:
+                        saved = write()
+                        assessment.after_save(saved)
+                    if receipt is not None:
+                        raw_status = RawStatus.LINKED
             self._quality.confirm(assessment)
             status = _SUCCESS_STATUS[result_status]
         except AdapterError as error:
@@ -453,6 +468,13 @@ class Collector:
             records_saved=saved.observations_written if saved else None,
             duplicate_count=saved.duplicates if saved else None,
             revision_count=saved.new_revisions if saved else None,
+            snapshot_identity=SnapshotIdentity(
+                snapshot_id=snapshot.snapshot_id,
+                revision=snapshot.revision,
+                content_fingerprint=snapshot.content_fingerprint,
+            )
+            if snapshot is not None
+            else None,
             snapshot_id=saved.snapshot_id if saved else snapshot.snapshot_id if snapshot else None,
             revision=saved.revision if saved else snapshot.revision if snapshot else None,
             source_response_id=response.response_id if response else None,
@@ -461,6 +483,7 @@ class Collector:
             quality=assessment.finish(finished),
             error_category=error_category,
             safe_error_message=safe_message,
+            timed_out=isinstance(adapter_error, SourceTimeoutError),
             retryable=adapter_error.retryable if adapter_error is not None else None,
             retry_after=adapter_error.retry_after
             if isinstance(adapter_error, RateLimitError)
