@@ -611,6 +611,26 @@ class DuckDBStorage:
         if stored_policy is None or DataUsagePolicy.model_validate_json(stored_policy[0]) != policy:
             raise StorageConflictError("Идентификатор политики уже занят другим набором условий.")
 
+    def _verify_bar_input_policies(self, result: MarketBarResult) -> None:
+        checked = set()
+        for bar in result.observations:
+            for item in bar.inputs:
+                origin = item.provenance
+                key = (origin.source_id, origin.response_id, item.usage_policy.model_dump_json())
+                if key in checked:
+                    continue
+                stored = self._db.execute(
+                    """
+                    SELECT policy_id FROM source_responses
+                    WHERE source_id = ? AND response_id = ?
+                    """,
+                    key[:2],
+                ).fetchone()
+                if stored is not None and stored[0] != item.usage_policy.usage_policy_id:
+                    raise StoragePolicyError("Политика входа не совпадает с политикой доставки.")
+                self._ensure_policy(item.usage_policy)
+                checked.add(key)
+
     def _insert_delivery(
         self,
         result: SnapshotResult | MarketBarResult | HistoryResult,
@@ -927,6 +947,7 @@ class DuckDBStorage:
             )
             try:
                 with self._transaction():
+                    self._verify_bar_input_policies(result)
                     expiry = bound_deadline(
                         self._db,
                         ["response", result.market.source_id, response.response_id],
@@ -1053,9 +1074,6 @@ class DuckDBStorage:
                             rejected=response.records_rejected or 0,
                         )
                     self._ensure_policy(result.usage_policy)
-                    for bar in result.observations:
-                        for item in bar.inputs:
-                            self._ensure_policy(item.usage_policy)
                     self._insert_delivery(
                         result,
                         _market_key(result.market),

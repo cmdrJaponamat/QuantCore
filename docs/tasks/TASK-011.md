@@ -1,6 +1,6 @@
 # TASK-011 — CLI & Operational Observability
 
-**Статус — REVIEW.** Владелец принял TASK-010 и TASK-012. TASK-001 остаётся BLOCKED. [Дорожная карта](../ROADMAP.md#task-011)
+**Статус — DONE.** Владелец принял TASK-010 и TASK-012. TASK-001 остаётся BLOCKED. [Дорожная карта](../ROADMAP.md#task-011)
 
 ## Команды
 

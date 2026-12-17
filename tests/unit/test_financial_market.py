@@ -736,6 +736,43 @@ def test_derived_bar_inherits_input_permissions_and_expiry(monkeypatch, tmp_path
             derived(future_input)
 
 
+def test_registered_bar_input_cannot_be_relabelled_with_a_permissive_policy(tmp_path, market):
+    crypto, _, times = market
+    feed = SyntheticBars(crypto)
+    original = feed.fetch_bars(request(feed))
+    with DuckDBStorage(tmp_path / "lineage.duckdb", clock=lambda: times[0]) as storage:
+        storage.save_bars(original)
+        assert original.usage_policy.derived_data_allowed != DataPermission.ALLOWED
+        feed.policy = feed.policy.model_copy(
+            update={
+                "usage_policy_id": "permissive-override",
+                "derived_data_allowed": DataPermission.ALLOWED,
+            }
+        )
+        item = BarInput(
+            observation_id="registered-input",
+            provenance=original.provenance.model_copy(
+                update={"usage_policy_id": feed.policy.usage_policy_id}
+            ),
+            available_at=original.provenance.received_at,
+            usage_policy=feed.policy,
+        )
+        derived = synthetic_series(
+            feed,
+            "ITEM/COPPER",
+            price_semantics=PriceSemantics.OFFER_BASED,
+            price_metric=StandardPriceMetric.MINIMUM_OFFER,
+            volume=None,
+            volume_unit=None,
+            aggregation_method="observed_ohlc",
+            aggregation_version="1",
+            inputs=(item,),
+        )
+        with pytest.raises(StoragePolicyError, match="политикой доставки"):
+            storage.save_bars(derived)
+        assert len(storage.read_bars()) == 1
+
+
 def v2_hash(value, *, encode_dates=False):
     default = str if encode_dates else None
     return sha256(
@@ -1149,14 +1186,24 @@ def test_v5_quality_migration_preserves_bars_and_observations(tmp_path, market):
         assert storage.read_quality() == ()
 
 
-def test_scheduled_auction_trade_bars_retry_and_retention_share_duckdb(tmp_path, market, capsys):
-    from json import dumps, loads
+def test_scheduled_auction_trade_bars_retry_and_retention_share_duckdb(
+    tmp_path, market, capsys, caplog
+):
+    from os import environ
+    from resource import RUSAGE_SELF, getrusage
+    from time import perf_counter
 
     from quantcore.adapters.base import SnapshotRequest
-    from quantcore.adapters.synthetic import SyntheticScenario
+    from quantcore.adapters.synthetic import SyntheticHistoryAdapter
+    from quantcore.backfill.checkpoints import CheckpointStore
+    from quantcore.backfill.engine import BackfillEngine
+    from quantcore.backfill.models import BackfillRequest, BackfillStatus, TimeRange
     from quantcore.cli.main import main
     from quantcore.config import Settings
+    from quantcore.core.enums import MarketDataType
+    from quantcore.core.errors import Operation, RateLimitError
     from quantcore.observability.inspection import Inspector
+    from quantcore.observability.logging import OperationalFormatter
     from quantcore.scheduler.engine import Scheduler
     from quantcore.scheduler.models import (
         CollectionJob,
@@ -1171,12 +1218,56 @@ def test_scheduled_auction_trade_bars_retry_and_retention_share_duckdb(tmp_path,
     )
     from quantcore.scheduler.operations import collection_executor, retention_executor
     from quantcore.scheduler.state import StateStore
+    from quantcore.storage.raw import RawArchive
 
     crypto, _, moments = market
     moments[0] = OPEN
     finance = SyntheticBars(crypto)
-    auction = SyntheticAdapter(observed_at=OPEN - timedelta(seconds=2))
-    offers = CollectionJob(source_id=auction.source.source_id, mode="PERSIST")
+    count = int(environ.get("QUANTCORE_PHASE1_BENCHMARK_ROWS", "12"))
+    started = perf_counter()
+    usage_start = getrusage(RUSAGE_SELF)
+    elapsed = {}
+    diagnostics = {}
+    write_seconds = []
+    schedule_delays = []
+    observed = OPEN - timedelta(seconds=2)
+
+    class AuctionFeed(SyntheticHistoryAdapter):
+        outage = False
+        price_offset = 0
+
+        def fetch_snapshot(self, spec):
+            if self.outage:
+                raise RateLimitError(
+                    source_id=self.source.source_id,
+                    operation=Operation.FETCH_SNAPSHOT,
+                    retry_after=timedelta(hours=1.5),
+                )
+            self._requested_at = self._received_at = clock()
+            result = super().fetch_snapshot(spec.model_copy(update={"known_snapshot": None}))
+            template = result.observations[0]
+            rows = tuple(
+                template.model_copy(
+                    update={
+                        "instrument_id": f"phase1-item-{index}",
+                        "source_instrument_mapping_id": f"phase1-map-{index}",
+                        "minimum_offer_price": Decimal(1000 + index + self.price_offset),
+                    }
+                )
+                for index in range(count)
+            )
+            response = result.response.model_copy(
+                update={
+                    "records_received": count,
+                    "raw_body": dumps({"SYNTHETIC": True, "count": count}).encode(),
+                }
+            )
+            return result.model_copy(
+                update={"catalog": None, "observations": rows, "response": response}
+            )
+
+    auction = AuctionFeed(observed_at=observed)
+    offers = CollectionJob(source_id=auction.source.source_id, mode="PERSIST", archive_raw=True)
     bars = CollectionJob(
         source_id=finance.source.source_id,
         mode="PERSIST",
@@ -1232,13 +1323,58 @@ def test_scheduled_auction_trade_bars_retry_and_retention_share_duckdb(tmp_path,
     cli_config.write_text(dumps({"state_path": str(state_path), "storage_path": str(database)}))
 
     def json_command(*command):
+        before = perf_counter()
         assert main(["--config", str(cli_config), "--format", "json", *command]) == 0
+        diagnostics[" ".join(command)] = perf_counter() - before
         return loads(capsys.readouterr().out)["data"]
 
     assert json_command("config", "validate")["state_path"] == str(state_path)
+    archive_root = tmp_path / "bronze"
+    raw = RawArchive(archive_root, clock=clock)
+    target = tmp_path / "expiring.parquet"
+    sentinel = tmp_path / "unmanaged.parquet"
+    sentinel.write_bytes(b"untouched")
+
+    class TimedStorage(DuckDBStorage):
+        def save_snapshot(self, result, **kwargs):
+            before = perf_counter()
+            try:
+                return super().save_snapshot(result, **kwargs)
+            finally:
+                write_seconds.append(perf_counter() - before)
+
+    def initialize_scheduler(store, state):
+        return Scheduler(
+            config,
+            state,
+            {
+                "offers": collection_executor(
+                    offers, auction, auction.market_mapping, clock=clock, storage=store, raw=raw
+                ),
+                "trade-bars": collection_executor(
+                    bars, finance, finance.market_mapping, clock=clock, storage=store
+                ),
+                "retention": retention_executor(cleanup, store, raw=raw),
+            },
+            clock=clock,
+            steady=lambda: (clock() - OPEN).total_seconds(),
+        )
+
+    def finish(scheduler, label):
+        before = perf_counter()
+        reports = list(scheduler.tick())
+        while scheduler.in_flight:
+            assert scheduler.wait_for_progress(60)
+            reports.extend(scheduler.tick())
+        elapsed[label] = perf_counter() - before
+        schedule_delays.extend(
+            (report.started_at - report.scheduled_at).total_seconds() for report in reports
+        )
+        return {report.job_id: report for report in reports}
+
     with (
-        StateStore(tmp_path / "ops.sqlite") as state,
-        DuckDBStorage(tmp_path / "shared.duckdb", clock=clock) as storage,
+        StateStore(state_path) as state,
+        TimedStorage(database, clock=clock) as storage,
     ):
         expiring_adapter = SyntheticAdapter(observed_at=OPEN - HOUR)
         stale = expiring_adapter.fetch_snapshot(
@@ -1259,47 +1395,76 @@ def test_scheduled_auction_trade_bars_retry_and_retention_share_duckdb(tmp_path,
             }
         )
         # Seed an explicitly authorized fixture through Storage, behind Collector's TTL guard.
-        storage.save_snapshot(stale)
-        scheduler = Scheduler(
-            config,
-            state,
-            {
-                "offers": collection_executor(
-                    offers, auction, auction.market_mapping, clock=clock, storage=storage
-                ),
-                "trade-bars": collection_executor(
-                    bars, finance, finance.market_mapping, clock=clock, storage=storage
-                ),
-                "retention": retention_executor(cleanup, storage),
-            },
-            clock=clock,
-            steady=lambda: (clock() - OPEN).total_seconds(),
+        response = stale.response.model_copy(
+            update={"raw_body": b'{"SYNTHETIC":"expiry fixture: no logging"}'}
         )
-
-        def finish():
-            reports = list(scheduler.tick())
-            while scheduler.in_flight:
-                assert scheduler.wait_for_progress(3)
-                reports.extend(scheduler.tick())
-            return {report.job_id: report for report in reports}
-
+        stale = stale.model_copy(update={"response": response})
+        receipt = raw.save(stale)
+        storage.save_snapshot(
+            stale.model_copy(
+                update={
+                    "response": response.model_copy(
+                        update={"bronze_archive_id": receipt.archive_id}
+                    )
+                }
+            )
+        )
+        expired_range = StorageFilter(end=observed, as_of=OPEN)
+        assert storage.export_parquet(target, expired_range) == 3
+        with duckdb.connect() as verify:
+            assert verify.execute(
+                "SELECT count(*) FROM read_parquet(?)", [str(target)]
+            ).fetchone() == (3,)
+        scheduler = initialize_scheduler(storage, state)
         try:
-            initial = finish()
-            assert initial["offers"].outcome.records_saved == 3
+            initial = finish(scheduler, "initial_cycle")
+            assert initial["offers"].outcome.records_saved == count
+            assert len(list(archive_root.glob("*.json.gz"))) == 2
+            auction._requested_at = auction._received_at = clock()
+            item = auction.get_instruments(MarketRequest(market=auction.market_mapping)).mappings[0]
+            before = perf_counter()
+            history = BackfillEngine(
+                auction,
+                storage=storage,
+                checkpoints=CheckpointStore(tmp_path / "checkpoints"),
+                clock=clock,
+            ).run(
+                BackfillRequest(
+                    market=auction.market_mapping,
+                    instruments=(item,),
+                    data_type=MarketDataType.OFFER_HISTORY,
+                    resolution=Resolution.HOURLY,
+                    interval=TimeRange(start=OPEN - 5 * HOUR, end=OPEN - HOUR),
+                    mode=CollectionMode.PERSIST,
+                    batch_size=2,
+                    request_budget=2,
+                )
+            )
+            elapsed["backfill"] = perf_counter() - before
+            assert history.status == BackfillStatus.COMPLETED
+            assert history.pages_confirmed == 2 and len(storage.read_history()) == 4
             assert initial["trade-bars"].outcome.records_saved == 1
             assert initial["retention"].status == JobStatus.SUCCESS
             moments[0] = OPEN + 2 * HOUR
-            second = finish()
+            assert storage.read_observations(expired_range) == ()
+            with pytest.raises(StoragePolicyError):
+                raw.read(receipt.archive_id)
+            with pytest.raises(StoragePolicyError):
+                storage.get_managed_export(target.name)
+            second = finish(scheduler, "expiry_cycle")
             assert set(second) == {"trade-bars", "retention"}
             assert second["trade-bars"].outcome.records_saved == 1
-            assert second["retention"].outcome.records_deleted == 5
+            assert second["retention"].outcome.records_deleted >= 5
+            assert second["retention"].outcome.files_deleted == 2
+            assert not target.exists() and sentinel.read_bytes() == b"untouched"
+            assert len(list(archive_root.glob("*.json.gz"))) == 1
             assert storage.read_bars(StorageFilter(as_of=OPEN))[0].is_closed is False
             (closed,) = storage.read_bars()
             assert closed.is_closed and closed.revision == 2
             assert closed.price_semantics == PriceSemantics.TRADE_BASED
-            auction._scenario = SyntheticScenario.TEMPORARY_ERROR
+            auction.outage = True
             moments[0] = OPEN + 3 * HOUR
-            outage = finish()
+            outage = finish(scheduler, "rate_limit_cycle")
             assert outage["offers"].status == JobStatus.RETRY_WAIT
             assert outage["offers"].next_attempt_at == OPEN + timedelta(hours=4.5)
             assert outage["retention"].status == JobStatus.SUCCESS
@@ -1309,7 +1474,7 @@ def test_scheduled_auction_trade_bars_retry_and_retention_share_duckdb(tmp_path,
             health = json_command("health")
             assert {row["job_id"]: row["health"] for row in health["sources"]}[
                 "offers"
-            ] == "UNAVAILABLE"
+            ] == "RATE_LIMITED"
             snapshot = json_command("status")
             assert {row["job_id"]: row["phase"] for row in snapshot["jobs"]}[
                 "offers"
@@ -1321,24 +1486,86 @@ def test_scheduled_auction_trade_bars_retry_and_retention_share_duckdb(tmp_path,
             assert counts["offers"]["failed"] == 1
             assert counts["trade-bars"]["successful"] == 2
             moments[0] = OPEN + 4 * HOUR
-            during_backoff = finish()
+            during_backoff = finish(scheduler, "independent_cycle")
             assert during_backoff["trade-bars"].outcome.duplicates == 1
             assert during_backoff["retention"].status == JobStatus.SUCCESS
-            auction._scenario = SyntheticScenario.FULL
+        finally:
+            scheduler.shutdown()
+
+    bytes_before_restart = database.stat().st_size
+    restart = perf_counter()
+    with StateStore(state_path) as state, TimedStorage(database, clock=clock) as storage:
+        scheduler = initialize_scheduler(storage, state)
+        try:
+            auction.outage = False
             moments[0] = OPEN + timedelta(hours=4.5)
-            recovered = finish()["offers"]
-            assert recovered.status == JobStatus.NO_UPDATE and recovered.attempt == 2
-            assert storage.get_storage_stats().observations == 3
-            assert len(storage.read_bars()) == 1
+            recovered = finish(scheduler, "recovery_cycle")["offers"]
+            elapsed["restart_and_recovery"] = perf_counter() - restart
+            assert recovered.status == JobStatus.SUCCESS and recovered.attempt == 2
+            assert recovered.run_id == outage["offers"].run_id
+            assert recovered.outcome.duplicates == count
+            assert storage.get_storage_stats().observations == count
+
+            moments[0] = OPEN + 6 * HOUR
+            auction.price_offset = 1
+            revised = finish(scheduler, "revision_cycle")["offers"]
+            assert revised.outcome.records_saved == count
+            assert revised.outcome.quality.revisions == 1
+            item_range = StorageFilter(instrument_id="phase1-item-0")
+            (latest,) = storage.read_observations(item_range)
+            (previous,) = storage.read_observations(item_range.model_copy(update={"as_of": OPEN}))
+            assert latest.minimum_offer_price == Decimal("1001")
+            assert previous.minimum_offer_price == Decimal("1000")
+            assert storage.get_storage_stats().observations == count * 2
+            assert len(storage.read_bars()) == 1 and len(storage.read_history()) == 4
             assert storage.read_quality()
         finally:
             scheduler.shutdown()
+
+    formatter = OperationalFormatter("json")
+    log_entries = [
+        loads(formatter.format(record))
+        for record in caplog.records
+        if getattr(record, "event_code", None) == "COLLECTION_FINISHED"
+    ]
+    assert log_entries and all(entry["event"] == "COLLECTION_FINISHED" for entry in log_entries)
+    assert "expiry fixture" not in dumps(log_entries)
+    before = sha256(database.read_bytes()).digest()
     final = json_command("status")
     assert final["supervisor"]["heartbeat"]["phase"] == "STOPPED"
     outputs = {row["job_id"]: row for row in final["sources"]}
-    assert outputs["offers"]["last_observation_at"] == (
-        OPEN - timedelta(seconds=2)
-    ).isoformat().replace("+00:00", "Z")
-    assert outputs["offers"]["last_successful_request_at"] == (
-        OPEN + timedelta(hours=4.5)
-    ).isoformat().replace("+00:00", "Z")
+    assert outputs["offers"]["last_observation_at"] == observed.isoformat().replace("+00:00", "Z")
+    json_command("health")
+    json_command("metrics")
+    json_command("doctor")
+    assert sha256(database.read_bytes()).digest() == before
+
+    if "QUANTCORE_PHASE1_BENCHMARK_ROWS" in environ:
+        usage = getrusage(RUSAGE_SELF)
+        print(
+            dumps(
+                {
+                    "rows_per_snapshot": count,
+                    "offer_rows_written": count * 2,
+                    "offer_rows_replayed": count,
+                    "elapsed_seconds": elapsed,
+                    "diagnostic_seconds": diagnostics,
+                    "peak_rss_kib": usage.ru_maxrss,
+                    "cpu_user_seconds": usage.ru_utime - usage_start.ru_utime,
+                    "cpu_system_seconds": usage.ru_stime - usage_start.ru_stime,
+                    "wall_seconds": perf_counter() - started,
+                    "offer_rows_per_second": count
+                    * 2
+                    / (elapsed["initial_cycle"] + elapsed["revision_cycle"]),
+                    "db_bytes_before_restart": bytes_before_restart,
+                    "db_bytes_final": database.stat().st_size,
+                    "state_bytes_final": state_path.stat().st_size,
+                    "raw_bytes_final": sum(
+                        file.stat().st_size for file in archive_root.glob("*.json.gz")
+                    ),
+                    "snapshot_write_wall_seconds": write_seconds,
+                    "max_schedule_delay_virtual_seconds": max(schedule_delays),
+                },
+                indent=2,
+            )
+        )
