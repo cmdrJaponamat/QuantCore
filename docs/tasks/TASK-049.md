@@ -1,6 +1,6 @@
 # TASK-049 — Historical Market Data Adapters
 
-**Статус — REVIEW.** TASK-028 принята. [Дорожная карта](../ROADMAP.md#task-049) · [ADR-049](../decisions/ADR-049-historical-adapters.md)
+**Статус — DONE.** Владелец принял результат на коммите `41208715864242a4ca068e98e49b9e67e12b70dc`. TASK-028 принята. [Дорожная карта](../ROADMAP.md#task-049) · [ADR-049](../decisions/ADR-049-historical-adapters.md)
 
 - `H10Adapter` обрабатывает датированные выпуски Federal Reserve Board для EUR/USD, GBP/USD, USD/JPY, USD/CHF, AUD/USD и USD/CAD. Обратные котировки включаются явно. Результат — дневной `REFERENCE_HISTORY` с указанием исходной версии, наблюдения, публикации или консервативной границы, без OHLC и объёма.
 - Collector, Backfill, Quality Engine, DuckDB и DataUsagePolicy обрабатывают новый вид истории. Исследовательский мост отдаёт все допустимые винтажи в контракт TASK-028. Последующая запись изменённого выпуска не меняет историческое время доступности более ранней версии.
