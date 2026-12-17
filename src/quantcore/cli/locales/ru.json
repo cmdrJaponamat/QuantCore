@@ -135,6 +135,8 @@
   "field.market_bytes": "Размер рыночной базы, байт",
   "field.state_bytes": "Размер операционного состояния, байт",
   "field.free_bytes": "Свободно, байт",
+  "field.collector_history_size": "Размер буфера отчётов Collector",
+  "field.postgres_configured": "PostgreSQL настроен",
   "field.ttl_persist_blocked": "Запись с обязательным TTL заблокирована",
   "check.RUNTIME": "Версия Python",
   "check.CONFIGURATION": "Валидация конфигурации",

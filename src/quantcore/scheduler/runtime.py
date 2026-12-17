@@ -19,7 +19,7 @@ from quantcore.collector.models import CollectionMode
 from quantcore.config import Settings
 from quantcore.core.models import DomainModel
 from quantcore.quality.engine import QualityEngine
-from quantcore.scheduler.engine import JobExecutor, Scheduler
+from quantcore.scheduler.engine import JobExecutor, Scheduler, validate_executors
 from quantcore.scheduler.launch import LaunchConfig
 from quantcore.scheduler.models import BackfillJob, CollectionJob, JobReport, RetentionJob
 from quantcore.scheduler.operations import (
@@ -32,6 +32,7 @@ from quantcore.storage.base import StorageError
 from quantcore.storage.duckdb import DuckDBStorage
 from quantcore.storage.ownership import writer_lease
 from quantcore.storage.raw import RawArchive
+from quantcore.storage.retention import RetentionOptions
 
 
 def _clock() -> datetime:
@@ -43,6 +44,8 @@ def bind_jobs(
     resources: ExitStack,
     allow_network: bool,
     settings: Settings,
+    *,
+    validate_only: bool = False,
 ) -> dict[str, JobExecutor]:
     storage = DuckDBStorage(config.storage_path, managed_exports_root=config.exports_root)
     resources.callback(storage.close)
@@ -58,10 +61,18 @@ def bind_jobs(
             continue
         execution = job.execution
         if isinstance(execution, RetentionJob):
+            if "batch_size" not in execution.options.model_fields_set:
+                execution = execution.model_copy(
+                    update={"options": RetentionOptions(batch_size=settings.retention_batch_size)}
+                )
             result[job.job_id] = retention_executor(execution, storage, raw)
             continue
         binding = config.bindings[job.job_id]
-        if binding.adapter != "synthetic" and not allow_network:
+        if (
+            not validate_only
+            and binding.adapter != "synthetic"
+            and not settings.network_enabled(allow_network)
+        ):
             raise ValueError("NETWORK_DISABLED")
         if binding.adapter == "umbral":
             adapter = resources.enter_context(UmbralMarketAdapter(binding.umbral))
@@ -79,6 +90,15 @@ def bind_jobs(
             if scope in collection_scopes:
                 raise ValueError("DUPLICATE_COLLECTION_SCOPE")
             collection_scopes.add(scope)
+            if isinstance(adapter, CCXTMarketAdapter) and execution.symbol is not None:
+                assert execution.limit is not None
+                if (
+                    execution.symbol not in adapter.config.symbols
+                    or execution.limit > adapter.config.max_candles
+                ):
+                    raise ValueError("INVALID_COLLECTION_SERIES")
+            if execution.archive_raw and raw is None:
+                raise ValueError("RAW_ARCHIVE_DIRECTORY_REQUIRED")
             result[job.job_id] = collection_executor(
                 execution,
                 adapter,
@@ -87,6 +107,7 @@ def bind_jobs(
                 storage=storage,
                 raw=raw,
                 quality=QualityEngine(settings.quality),
+                collector_history_size=settings.collector_history_size,
             )
         elif isinstance(execution, BackfillJob):
             if config.checkpoints_root is None:
@@ -98,6 +119,7 @@ def bind_jobs(
                 quality=QualityEngine(settings.quality),
             )
             result[job.job_id] = backfill_executor(execution, engine, clock=_clock)
+    validate_executors(config.scheduler, result)
     return result
 
 
@@ -121,7 +143,7 @@ def run_scheduler(
     options: RunOptions,
     emit: Callable[[JobReport], None],
 ) -> SchedulerResult:
-    if not options.allow_network and any(
+    if not settings.network_enabled(options.allow_network) and any(
         job.enabled
         and job.job_id in config.bindings
         and not isinstance(job.execution, RetentionJob)
@@ -131,6 +153,7 @@ def run_scheduler(
         raise ValueError("NETWORK_DISABLED")
     resources = ExitStack()
     try:
+        executors = bind_jobs(config, resources, options.allow_network, settings)
         if any(
             job.enabled
             and (
@@ -145,7 +168,6 @@ def run_scheduler(
             for job in config.scheduler.jobs
         ):
             resources.enter_context(writer_lease(config.storage_path))
-        executors = bind_jobs(config, resources, options.allow_network, settings)
         state = resources.enter_context(StateStore(config.state_path))
         scheduler = Scheduler(config.scheduler, state, executors, observation=settings.observation)
         return _drive(scheduler, options, emit, resources)

@@ -135,6 +135,8 @@
   "field.market_bytes": "Market database bytes",
   "field.state_bytes": "Operational state bytes",
   "field.free_bytes": "Free bytes",
+  "field.collector_history_size": "Collector report buffer size",
+  "field.postgres_configured": "PostgreSQL configured",
   "field.ttl_persist_blocked": "TTL-restricted persistence blocked",
   "check.RUNTIME": "Python runtime",
   "check.CONFIGURATION": "Configuration validation",

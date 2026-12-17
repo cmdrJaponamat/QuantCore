@@ -146,8 +146,8 @@ def _from_status(status: str, *, default: ExitCode = ExitCode.OK) -> ExitCode:
     }.get(status, default)
 
 
-def _network_authorized(args: argparse.Namespace) -> None:
-    if args.source != "synthetic" and not args.allow_network:
+def _network_authorized(args: argparse.Namespace, settings: Settings) -> None:
+    if args.source != "synthetic" and not settings.network_enabled(args.allow_network):
         raise ValueError("NETWORK_DISABLED")
 
 
@@ -158,7 +158,11 @@ def _diagnose(args: argparse.Namespace, context: Configuration, output: Renderer
             raise ValueError("SCHEDULER_CONFIGURATION_REQUIRED")
         from quantcore.observability.probe import probe
 
-        result = probe(context.launch, args.active_job, allow_network=args.allow_network)
+        result = probe(
+            context.launch,
+            args.active_job,
+            allow_network=context.settings.network_enabled(args.allow_network),
+        )
         output.emit(action, result.status, result)
         return ExitCode.OK if result.status == Health.HEALTHY else ExitCode.FAILED
     inspector = Inspector(
@@ -197,15 +201,24 @@ def _dispatch(args: argparse.Namespace, context: Configuration, output: Renderer
     if action in ("status", "health", "metrics", "doctor"):
         return _diagnose(args, context, output)
     if action in ("config.validate", "config.show"):
+        if action == "config.validate":
+            # Validate environment-only settings without starting their adapters.
+            from quantcore.adapters.crypto.config import CCXTSettings
+            from quantcore.adapters.umbral.config import UmbralSettings
+
+            if "ccxt" not in context.adapters:
+                CCXTSettings()
+            if "umbral" not in context.adapters:
+                UmbralSettings()
         if context.launch:
             from quantcore.scheduler.runtime import bind_jobs
 
             with ExitStack() as stack:
-                bind_jobs(context.launch, stack, True, settings)
+                bind_jobs(context.launch, stack, False, settings, validate_only=True)
         output.emit(action, "SUCCESS", context.effective())
         return ExitCode.OK
     if action in ("collect", "backfill"):
-        _network_authorized(args)
+        _network_authorized(args, settings)
     if action != "retention.plan":
         configure_operational_logging(settings)
     from quantcore.cli import actions

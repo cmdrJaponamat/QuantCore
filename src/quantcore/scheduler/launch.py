@@ -3,13 +3,14 @@
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import SettingsConfigDict
 
 from quantcore.adapters.crypto.config import CCXTSettings
 from quantcore.adapters.umbral.config import UmbralSettings
-from quantcore.config import configured
 from quantcore.core.models import DomainModel
 from quantcore.scheduler.models import RetentionJob, SchedulerSettings
+from quantcore.settings_sources import LayeredSettings, configured
 
 AdapterKind = Literal["synthetic", "umbral", "ccxt"]
 
@@ -30,7 +31,27 @@ class SourceBinding(DomainModel):
                 if raw is not None and (key != kind or not isinstance(raw, (dict, model))):
                     raise ValueError("ADAPTER_SETTINGS_MISMATCH")
                 if key == kind and not isinstance(raw, model):
+                    if raw is not None and set(raw) - model.model_fields.keys():
+                        raise ValueError("UNKNOWN_ADAPTER_SETTINGS")
                     value[key] = configured(model, raw)
+        return value
+
+
+class LaunchSettings(LayeredSettings):
+    """JSON launch fields with corresponding environment and dotenv overrides."""
+
+    model_config = SettingsConfigDict(env_prefix="QUANTCORE_")
+
+    scheduler: SchedulerSettings | None = None
+    checkpoints_root: Path | None = None
+    bindings: dict[str, SourceBinding] = Field(default_factory=dict)
+    adapters: dict[AdapterKind, SourceBinding] = Field(default_factory=dict)
+
+    @field_validator("checkpoints_root", mode="before")
+    @classmethod
+    def validate_checkpoint_path(cls, value):
+        if isinstance(value, str) and (not value.strip() or "\x00" in value or "://" in value):
+            raise ValueError("INVALID_CHECKPOINT_PATH")
         return value
 
 

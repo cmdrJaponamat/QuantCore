@@ -9,6 +9,7 @@ from quantcore.backfill.models import BackfillCode, BackfillStatus
 from quantcore.collector.collector import Collector
 from quantcore.collector.errors import ErrorCategory
 from quantcore.collector.models import CollectionRequest, CollectionStatus
+from quantcore.config import DEFAULT_COLLECTOR_HISTORY_SIZE
 from quantcore.core.bars import BAR_PERIODS
 from quantcore.core.execution import checkpoint
 from quantcore.core.models import SnapshotIdentity, SourceMarketMapping
@@ -39,6 +40,7 @@ def collection_executor(
     raw: RawArchive | None = None,
     evidence: tuple[ConditionEvidence, ...] = (),
     quality: QualityEngine | None = None,
+    collector_history_size: int = DEFAULT_COLLECTOR_HISTORY_SIZE,
 ) -> JobExecutor:
     if (
         task.source_id != adapter.source.source_id
@@ -57,7 +59,14 @@ def collection_executor(
         or (bars is not None and bars.timeframe not in caps.bar_resolutions)
     ):
         raise ValueError("UNSUPPORTED_COLLECTION_JOB")
-    collector = Collector(adapter, storage=storage, raw_archive=raw, clock=clock, quality=quality)
+    collector = Collector(
+        adapter,
+        storage=storage,
+        raw_archive=raw,
+        clock=clock,
+        quality=quality,
+        history_size=collector_history_size,
+    )
     known: SnapshotIdentity | None = None
 
     def execute(invocation: JobInvocation) -> JobOutcome:

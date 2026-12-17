@@ -1,6 +1,9 @@
 {
-  "state_path": "data/scheduler-demo.sqlite3",
-  "storage_path": "data/scheduler-demo.duckdb",
+  "settings": {
+    "environment": "synthetic",
+    "state_path": "data/scheduler-demo.sqlite3",
+    "storage_path": "data/scheduler-demo.duckdb"
+  },
   "scheduler": {
     "providers": {"fixture": {"rate": {"requests": 1, "window_seconds": 1}}},
     "network_workers": 2,

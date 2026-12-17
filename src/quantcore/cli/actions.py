@@ -57,12 +57,9 @@ def collect(
     database_factory: Callable[[Path], DuckDBStorage] = DuckDBStorage,
     umbral_factory: Callable[[], UmbralMarketAdapter] = UmbralMarketAdapter,
 ) -> tuple[CollectionRun, ...]:
+    if options.source != "synthetic" and not settings.network_enabled(True):
+        raise ValueError("NETWORK_DISABLED")
     with ExitStack() as resources:
-        storage = None
-        if options.mode == CollectionMode.PERSIST:
-            resources.enter_context(writer_lease(path))
-            storage = database_factory(path)
-            resources.callback(storage.close)
         if options.source == "synthetic":
             adapter = SyntheticAdapter(observed_at=datetime.now(UTC) - timedelta(seconds=1))
         elif options.source == "umbral":
@@ -71,7 +68,17 @@ def collect(
             )
         else:
             adapter = resources.enter_context(CCXTMarketAdapter(binding.ccxt if binding else None))
-        collector = Collector(adapter, storage=storage, quality=QualityEngine(settings.quality))
+        storage = None
+        if options.mode == CollectionMode.PERSIST:
+            resources.enter_context(writer_lease(path))
+            storage = database_factory(path)
+            resources.callback(storage.close)
+        collector = Collector(
+            adapter,
+            storage=storage,
+            quality=QualityEngine(settings.quality),
+            history_size=settings.collector_history_size,
+        )
         if options.source != "ccxt":
             spec = CollectionRequest(
                 mode=options.mode,
@@ -105,6 +112,8 @@ def backfill(
     *,
     binding: SourceBinding | None = None,
 ) -> BackfillReport:
+    if options.source != "synthetic" and not settings.network_enabled(True):
+        raise ValueError("NETWORK_DISABLED")
     with ExitStack() as resources:
         if (
             options.resume_id

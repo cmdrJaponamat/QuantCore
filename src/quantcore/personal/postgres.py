@@ -10,11 +10,13 @@ from uuid import UUID
 
 import psycopg
 from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool, PoolTimeout
 from pydantic import BaseModel
 
+from quantcore.config import PersonalPostgresSettings
 from quantcore.personal.models import (
     Balance,
     Change,
@@ -61,17 +63,51 @@ _TABLES: dict[type[PersonalEntity], str] = {
 _MAX_PAGE_SIZE = 1000
 
 
+class _PersonalConnection(psycopg.Connection):
+    @classmethod
+    def connect(cls, conninfo: str = "", **kwargs) -> Self:
+        try:
+            return super().connect(conninfo, **kwargs)
+        except psycopg.Error:
+            # The pool logs connection failures. Do not pass server error text to it.
+            raise psycopg.OperationalError("PERSONAL_POSTGRES_CONNECT_FAILED") from None
+
+
 class PostgresPersonalStore:
     """Owns the pool. Only the authenticated application may supply tenant context."""
 
     def __init__(
-        self, dsn: str, *, max_connections: int = 4, connection_timeout: float = 10
+        self,
+        dsn: str | PersonalPostgresSettings,
+        *,
+        max_connections: int | None = None,
+        connection_timeout: float | None = None,
     ) -> None:
+        if isinstance(dsn, PersonalPostgresSettings):
+            if max_connections is not None or connection_timeout is not None:
+                raise ValueError("CONFLICTING_POSTGRES_SETTINGS")
+            config = dsn
+        else:
+            overrides = {
+                name: value
+                for name, value in {
+                    "max_connections": max_connections,
+                    "connection_timeout": connection_timeout,
+                }.items()
+                if value is not None
+            }
+            config = PersonalPostgresSettings(dsn=dsn, **overrides)
+        conninfo = config.dsn.get_secret_value()
+        try:
+            conninfo_to_dict(conninfo)
+        except psycopg.Error:
+            raise ValueError("INVALID_PERSONAL_POSTGRES_DSN") from None
         self._pool = ConnectionPool(
-            dsn,
+            conninfo,
+            connection_class=_PersonalConnection,
             min_size=1,
-            max_size=max_connections,
-            timeout=connection_timeout,
+            max_size=config.max_connections,
+            timeout=config.connection_timeout,
             kwargs={"autocommit": True, "row_factory": dict_row},
             open=False,
         )

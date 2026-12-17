@@ -26,6 +26,7 @@ from quantcore.collector.models import (
     CollectionStatus,
     RawStatus,
 )
+from quantcore.config import DEFAULT_COLLECTOR_HISTORY_SIZE
 from quantcore.core.enums import (
     MarketDataType,
     ObservationState,
@@ -103,6 +104,7 @@ class Collector:
         raw_archive: RawArchive | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         new_run_id: Callable[[], str] = lambda: str(uuid4()),
+        history_size: int = DEFAULT_COLLECTOR_HISTORY_SIZE,
     ) -> None:
         self._adapter = adapter
         self._storage = storage
@@ -110,14 +112,14 @@ class Collector:
         self._raw_archive = raw_archive
         self._clock = clock
         self._new_run_id = new_run_id
-        self._history: deque[CollectionRun] = deque(maxlen=100)
+        self._history: deque[CollectionRun] = deque(maxlen=history_size)
 
     @property
     def last_run(self) -> CollectionRun | None:
         return self._history[-1] if self._history else None
 
     def list_runs(self) -> tuple[CollectionRun, ...]:
-        """Return at most 100 metadata-only reports from this process."""
+        """Return the bounded collection of metadata-only reports from this process."""
         return tuple(self._history)
 
     def pending_raw(self) -> tuple[RawReceipt, ...]:

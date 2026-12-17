@@ -65,6 +65,19 @@ class JobExecutor:
     update_frequency: timedelta | None = None
 
 
+def validate_executors(settings: SchedulerSettings, executors: dict[str, JobExecutor]) -> None:
+    for job in settings.jobs:
+        if not job.enabled:
+            continue
+        executor = executors.get(job.job_id)
+        if executor is None or (
+            executor.update_frequency is not None
+            and job.schedule is not None
+            and job.schedule.interval < executor.update_frequency
+        ):
+            raise ValueError("JOB_EXECUTOR_OR_POLL_INTERVAL")
+
+
 @dataclass(frozen=True)
 class _Completion:
     outcome: JobOutcome
@@ -89,6 +102,7 @@ class Scheduler:
         pause: Callable[[Event, float], bool] = Event.wait,
         observation: OperationalSettings | None = None,
     ) -> None:
+        validate_executors(settings, executors)
         self.settings = settings
         self._store = store
         self._executors = executors
@@ -108,14 +122,6 @@ class Scheduler:
         self._heartbeat_due = float("-inf")
         self._maintenance_due = float("-inf")
         self._limiter = RequestLimiter(settings.providers, store, self._now, steady)
-        for job in self._jobs.values():
-            executor = executors.get(job.job_id)
-            if executor is None or (
-                executor.update_frequency is not None
-                and job.schedule is not None
-                and job.schedule.interval < executor.update_frequency
-            ):
-                raise ValueError("JOB_EXECUTOR_OR_POLL_INTERVAL")
         for job in self._jobs.values():
             self._initialize(job)
         self._publish(SupervisorPhase.STARTING)

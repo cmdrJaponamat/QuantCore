@@ -4,10 +4,9 @@ from dataclasses import dataclass
 from json import loads
 from pathlib import Path
 
-from pydantic import TypeAdapter
-
-from quantcore.config import Settings, configured
-from quantcore.scheduler.launch import AdapterKind, LaunchConfig, SourceBinding
+from quantcore.config import Settings
+from quantcore.scheduler.launch import AdapterKind, LaunchConfig, LaunchSettings, SourceBinding
+from quantcore.settings_sources import configured
 
 
 @dataclass(frozen=True)
@@ -36,6 +35,8 @@ class Configuration:
             "storage_path": safe_value(str(self.market_path)),
             "state_path": safe_value(str(self.state_path)),
             "observation": settings.observation.model_dump(mode="json"),
+            "collector_history_size": settings.collector_history_size,
+            "postgres_configured": settings.personal_postgres is not None,
             "retention_batch_size": settings.retention_batch_size,
             "backfill_batch_size": settings.backfill_batch_size,
             "backfill_request_budget": settings.backfill_request_budget,
@@ -71,40 +72,62 @@ class Configuration:
         }
 
 
+_LEGACY_PATHS = {
+    "storage_path": "storage_path",
+    "state_path": "state_path",
+    "raw_root": "retention_raw_dir",
+    "exports_root": "retention_exports_dir",
+}
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("DUPLICATE_CONFIGURATION_FIELD")
+        result[key] = value
+    return result
+
+
 def load_configuration(path: Path | None, overrides: dict) -> Configuration:
-    raw = loads(path.read_bytes()) if path else {}
+    raw = loads(path.read_bytes(), object_pairs_hook=_unique_object) if path else {}
     if not isinstance(raw, dict):
         raise ValueError("CONFIG_OBJECT_REQUIRED")
-    raw_settings = raw.pop("settings", {})
-    if not isinstance(raw_settings, dict) or set(raw_settings) - Settings.model_fields.keys():
+    local = raw.pop("settings", {})
+    if not isinstance(local, dict) or set(local) - Settings.model_fields.keys():
         raise ValueError("INVALID_APPLICATION_SETTINGS")
-    adapters = TypeAdapter(dict[AdapterKind, SourceBinding]).validate_python(
-        raw.pop("adapters", {})
-    )
-    if any(key != selection.adapter for key, selection in adapters.items()):
-        raise ValueError("ADAPTER_SETTINGS_MISMATCH")
-    if set(raw) - LaunchConfig.model_fields.keys():
+    postgres = local.get("personal_postgres")
+    if isinstance(postgres, dict) and "dsn" in postgres:
+        raise ValueError("POSTGRES_DSN_REQUIRES_SECRET_SOURCE")
+    for old, canonical in _LEGACY_PATHS.items():
+        if old in raw:
+            value = raw.pop(old)
+            if canonical in local and local[canonical] != value:
+                raise ValueError("CONFLICTING_CONFIGURATION_PATHS")
+            local[canonical] = value
+    if set(raw) - LaunchSettings.model_fields.keys():
         raise ValueError("UNKNOWN_CONFIGURATION_FIELD")
-    local = dict(raw_settings)
-    for name in ("storage_path", "state_path"):
-        if name in raw:
-            local[name] = raw[name]
     settings = configured(Settings, local, overrides)
+    options = configured(LaunchSettings, raw)
+    if any(key != selection.adapter for key, selection in options.adapters.items()):
+        raise ValueError("ADAPTER_SETTINGS_MISMATCH")
     market_path = settings.storage_path or settings.data_dir / "market.duckdb"
     state_path = settings.state_path or settings.data_dir / "scheduler.sqlite3"
-    launch = None
-    if "scheduler" in raw:
-        launch = LaunchConfig.model_validate(
-            {
-                **raw,
-                "storage_path": market_path,
-                "state_path": state_path,
-                "raw_root": settings.retention_raw_dir or raw.get("raw_root"),
-                "exports_root": settings.retention_exports_dir or raw.get("exports_root"),
-            }
+    files = [path.resolve() for path in (market_path, state_path, settings.log_path) if path]
+    if len(set(files)) != len(files):
+        raise ValueError("CONFIGURATION_FILE_PATH_COLLISION")
+    if options.scheduler is None:
+        if options.bindings or options.checkpoints_root is not None:
+            raise ValueError("MISSING_SCHEDULER_CONFIGURATION")
+        launch = None
+    else:
+        launch = LaunchConfig(
+            scheduler=options.scheduler,
+            storage_path=market_path,
+            state_path=state_path,
+            raw_root=settings.retention_raw_dir,
+            exports_root=settings.retention_exports_dir,
+            checkpoints_root=options.checkpoints_root,
+            bindings=options.bindings,
         )
-    elif set(raw) - {"storage_path", "state_path"}:
-        raise ValueError("MISSING_SCHEDULER_CONFIGURATION")
-    if market_path.resolve() == state_path.resolve():
-        raise ValueError("OPERATIONAL_AND_MARKET_PATH_COLLISION")
-    return Configuration(settings, launch, market_path, state_path, adapters)
+    return Configuration(settings, launch, market_path, state_path, options.adapters)

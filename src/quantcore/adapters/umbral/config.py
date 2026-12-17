@@ -3,9 +3,10 @@
 from typing import Annotated, Literal
 
 from pydantic import Field, HttpUrl, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import SettingsConfigDict
 
 from quantcore.core.models import Label
+from quantcore.settings_sources import LayeredSettings
 
 SOURCE_ID = "umbral"
 DOCUMENTATION = "https://umbralmarket.com/forever/developers"
@@ -13,15 +14,8 @@ ATTRIBUTION = "Data by Umbral Market"
 ATTRIBUTION_URL = "https://umbralmarket.com/forever"
 
 
-class UmbralSettings(BaseSettings):
-    model_config = SettingsConfigDict(
-        env_prefix="QUANTCORE_UMBRAL_",
-        env_file=".env",
-        env_file_encoding="utf-8",
-        extra="ignore",
-        hide_input_in_errors=True,
-        frozen=True,
-    )
+class UmbralSettings(LayeredSettings):
+    model_config = SettingsConfigDict(env_prefix="QUANTCORE_UMBRAL_", frozen=True)
 
     base_url: HttpUrl = HttpUrl("https://umbralmarket.com/api/forever/v1/")
     region: Literal["eu", "us"] = "eu"

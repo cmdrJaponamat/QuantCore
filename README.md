@@ -24,11 +24,11 @@ uv run python -m quantcore
 
 Размер распакованного Bronze-конверта ограничен настройкой `QUANTCORE_RAW_MAX_UNCOMPRESSED_BYTES`. Значение по умолчанию — 67 108 864 байта. [Контракт архивов и результаты ревью](docs/PHASE_1_INDEPENDENT_REVIEW.md)
 
-Значения по умолчанию подходят для первого запуска. Для локальных настроек можно скопировать `.env.example` в `.env`. Переменные процесса имеют приоритет над `.env`. Файл читается из рабочей директории. Относительные пути задаются относительно неё.
+Порядок от низшего приоритета к высшему — defaults → JSON через `--config` → `.env` → переменные процесса → CLI. Скопируйте `.env.example` в `.env` и раскомментируйте нужные настройки. Относительные пути и `.env` разрешаются из рабочей директории. [Справочник конфигурации и миграция](docs/data/CONFIGURATION.md)
 
 | Переменная | По умолчанию | Допустимые значения |
 | --- | --- | --- |
-| `QUANTCORE_ENVIRONMENT` | `development` | `development`, `test`, `production` |
+| `QUANTCORE_ENVIRONMENT` | `development` | `development`, `test`, `synthetic`, `production` |
 | `QUANTCORE_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |
 | `QUANTCORE_DATA_DIR` | `data` | Непустой путь |
 | `QUANTCORE_CONFIG_DIR` | `configs` | Непустой путь |

@@ -6,6 +6,7 @@ import sys
 
 def main() -> int:
     from pydantic import ValidationError
+    from pydantic_settings import SettingsError
 
     from quantcore import __version__
     from quantcore.config import Settings
@@ -13,11 +14,15 @@ def main() -> int:
 
     try:
         settings = Settings()
-    except ValidationError as error:
+    except (ValidationError, SettingsError) as error:
         print("Некорректная конфигурация QuantCore.", file=sys.stderr)
-        for issue in error.errors(include_input=False, include_context=False, include_url=False):
-            field = "_".join(str(part) for part in issue["loc"]).upper()
-            print(f"QUANTCORE_{field} — {issue['msg']}", file=sys.stderr)
+        if isinstance(error, ValidationError):
+            for issue in error.errors(
+                include_input=False, include_context=False, include_url=False
+            ):
+                field = issue["loc"][0] if issue["loc"] else None
+                if field in Settings.model_fields:
+                    print(f"QUANTCORE_{field.upper()} — {issue['type']}", file=sys.stderr)
         return 2
 
     configure_logging(settings.log_level)

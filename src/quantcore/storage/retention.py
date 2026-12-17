@@ -13,6 +13,7 @@ from duckdb import DuckDBPyConnection
 from duckdb import Error as DuckDBError
 from pydantic import Field
 
+from quantcore.config import DEFAULT_RETENTION_BATCH_SIZE
 from quantcore.core.models import DomainModel, Instant
 from quantcore.storage.base import StorageError
 from quantcore.storage.exports import EXPORT_DEADLINES, cleanup_stage
@@ -41,7 +42,7 @@ class RetentionStatus(StrEnum):
 
 
 class RetentionOptions(DomainModel):
-    batch_size: Annotated[int, Field(gt=0)] = 1000
+    batch_size: Annotated[int, Field(gt=0)] = DEFAULT_RETENTION_BATCH_SIZE
 
 
 class RetentionReport(DomainModel):

@@ -19,13 +19,13 @@ from quantcore.adapters.base import (
     MarketRequest,
 )
 from quantcore.adapters.crypto.config import CCXTSettings
-from quantcore.adapters.crypto.kraken import (
+from quantcore.adapters.crypto.constants import (
     KRAKEN_API,
     KRAKEN_DOCS,
     KRAKEN_HISTORY_LIMIT,
     KRAKEN_TERMS,
-    KrakenExact,
 )
+from quantcore.adapters.crypto.kraken import KrakenExact
 from quantcore.adapters.http import parse_retry_after
 from quantcore.core.bars import BAR_PERIODS, MarketBar, PriceSemantics, StandardPriceMetric
 from quantcore.core.enums import (

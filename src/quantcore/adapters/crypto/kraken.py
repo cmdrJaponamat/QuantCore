@@ -52,9 +52,3 @@ class KrakenExact(ccxt.kraken):
         # that row for a historical request, so use the wire array's boundary.
         current_timestamp = ohlcvs[-1][0] * 1000
         return [[*row, row[0] != current_timestamp] for row in rows]
-
-
-KRAKEN_API = "https://api.kraken.com"
-KRAKEN_DOCS = "https://docs.kraken.com/api-reference/market-data/get-ohlc-data"
-KRAKEN_TERMS = "https://www.kraken.com/legal/global-terms"
-KRAKEN_HISTORY_LIMIT = 720

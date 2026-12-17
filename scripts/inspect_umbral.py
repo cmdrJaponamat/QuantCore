@@ -4,26 +4,27 @@ from datetime import UTC, datetime
 from itertools import islice
 from time import perf_counter
 
-from pydantic import ValidationError
+from pydantic_settings import SettingsError
 
 from quantcore.adapters.base import SnapshotRequest
 from quantcore.adapters.umbral import UmbralMarketAdapter
 from quantcore.adapters.umbral.config import ATTRIBUTION, ATTRIBUTION_URL
+from quantcore.config import Settings
 from quantcore.core.errors import AdapterError
 
 
 def main() -> int:
     try:
+        if not Settings().network_enabled(True):
+            print("NETWORK_DISABLED")
+            return 2
         adapter = UmbralMarketAdapter()
-    except ValidationError:
+    except (ValueError, SettingsError, AdapterError):
         print("Некорректная конфигурация Umbral. Проверьте переменные QUANTCORE_UMBRAL_*.")
         return 2
 
     config = adapter.config
-    endpoint = (
-        f"{str(config.base_url).rstrip('/')}/items?region={config.region}"
-        f"&set={config.source_set}&faction={config.faction}"
-    )
+    endpoint = f"items?region={config.region}&set={config.source_set}&faction={config.faction}"
     print(f"{ATTRIBUTION} — {ATTRIBUTION_URL}")
     print(f"Endpoint: {endpoint}")
     started_at = datetime.now(UTC)
