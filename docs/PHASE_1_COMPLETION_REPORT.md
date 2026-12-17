@@ -1,6 +1,6 @@
 # TASK-013 — Итоговая проверка Phase 1
 
-**Статус — REVIEW.** Владелец принял TASK-011. Решение о закрытии Phase 1 остаётся за владельцем. TASK-001 остаётся BLOCKED. Проверки выполнены офлайн на разрешённых синтетических данных. Публичные запросы и постоянные реальные архивы в TASK-013 отсутствуют.
+**Статус — DONE.** Владелец принял TASK-013 и подтвердил техническое завершение Phase 1. TASK-001 остаётся BLOCKED. Проверки выполнены офлайн на разрешённых синтетических данных. Публичные запросы и постоянные реальные архивы в TASK-013 отсутствуют.
 
 ## Сквозная проверка
 
@@ -75,7 +75,7 @@ QUANTCORE_PHASE1_BENCHMARK_ROWS=30000 uv run --offline --locked pytest -q -rP \
 | TASK-010 | Независимые задания, общие лимиты, retry, рестарт и очистка | [Scheduler](../src/quantcore/scheduler), [ADR-010](decisions/ADR-010-local-scheduler.md) | [Планировщик](../tests/unit/test_scheduler.py), 429 и восстановление в сквозном тесте | DONE | Жёсткое завершение зависшего вызова требует супервизора |
 | TASK-011 | CLI EN/RU, стабильный JSON, read-only диагностика, логи и heartbeat | [Карточка](tasks/TASK-011.md), [ADR-011](decisions/ADR-011-operational-observability.md) | [CLI](../tests/unit/test_cli_observability.py), EN/RU в wheel, сравнение хеша DuckDB | DONE | Диагностика может вернуть BUSY или STALE |
 | TASK-012 | Независимый рынок, OHLCV, общий Collector и Storage | [Карточка](tasks/TASK-012.md), [ADR-012](decisions/ADR-012-financial-market-bars.md) | [Финансовый рынок](../tests/unit/test_financial_market.py), прежний live smoke Kraken | DONE | Разрешение на постоянный реальный архив не выдано |
-| TASK-013 | Общая интеграция, ревью, безопасность, benchmark и готовность | Настоящий отчёт и проверка политики происхождения производных свечей | 259 офлайн-тестов, 30 000 наблюдений на снимок, wheel, EN/RU | REVIEW | Приёмка владельцем |
+| TASK-013 | Общая интеграция, ревью, безопасность, benchmark и готовность | Настоящий отчёт и проверка политики происхождения производных свечей | 259 офлайн-тестов, 30 000 наблюдений на снимок, wheel, EN/RU | DONE | Техническая приёмка подтверждена владельцем |
 | TASK-014 | Семантика MarketBar, точность, ревизии, provenance и совместимая миграция | [Карточка](tasks/TASK-014.md), [ADR-014](decisions/ADR-014-universal-market-bar.md) | Миграция v2, торговые и offer-based ряды, Parquet, as-of и тест подмены входной политики | DONE | Расчёт offer-based OHLC относится к TASK-029 |
 | TASK-015 | Истечение, управляемое удаление, восстановление и блокировка TTL | [Карточка](tasks/TASK-015.md), [ADR-015](decisions/ADR-015-retention-lifecycle.md) | [Retention](../tests/unit/test_retention.py), удаление двух управляемых копий и сохранение соседнего файла | DONE | Нет подтверждения физического уничтожения и очистки внешних копий. TTL-restricted PERSIST заблокирован |
 | TASK-016 | Выравнены типизированные настройки CLI, служб и будущего API | [Карточка](tasks/BACKLOG.md#task-016) | Текущие конфигурации проверены в пределах TASK-011 и TASK-013 | NOT_STARTED | Отдельная задача, предпосылка TASK-020 |
@@ -95,4 +95,4 @@ QUANTCORE_PHASE1_BENCHMARK_ROWS=30000 uv run --offline --locked pytest -q -rP \
 | Push ingestion | Специализированные типы наблюдений, идентичность и provenance | Проверка отправителя, валидация envelope, replay-safe ключи, ограничения нагрузки и разграничение происхождения |
 | WoW Bridge | Раздельные рыночные и персональные модели в архитектуре | TASK-018 для подтверждения Lua API и SavedVariables, безопасный парсинг локального файла, согласие пользователя и надёжная синхронизация |
 
-После утверждения Phase 1 рекомендуется отдельное задание TASK-017. TASK-016 остаётся предпосылкой TASK-020. TASK-018 предшествует реализации Bridge. [Архитектура платформы](decisions/ADR-013-hybrid-platform.md) · [Порядок работ](ROADMAP.md)
+После утверждения Phase 1 владелец назначил TASK-017. [Проект Phase 1.5](MULTI_USER_ARCHITECTURE.md) TASK-016 остаётся предпосылкой TASK-020. TASK-018 предшествует реализации Bridge. [Архитектура платформы](decisions/ADR-013-hybrid-platform.md) · [Порядок работ](ROADMAP.md)
