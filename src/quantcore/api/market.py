@@ -11,6 +11,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from quantcore.adapters.synthetic import SyntheticAdapter
+from quantcore.central_contract import MarketPage as MarketPage
 from quantcore.core.enums import SourceType
 from quantcore.core.models import (
     DataUsagePolicy,
@@ -54,18 +55,6 @@ class Projection(DomainModel):
 class Artifact(DomainModel):
     projection: Projection
     checksum: str
-
-
-class MarketPage(DomainModel):
-    schema_version: Literal[1] = 1
-    synthetic: Literal[True] = True
-    generation: UUID
-    as_of: Instant
-    available_at: Instant
-    expires_at: Instant
-    policy_version: Id
-    items: tuple[MarketOfferSnapshot, ...]
-    next_offset: int | None
 
 
 def current_synthetic_policy() -> DataUsagePolicy:
@@ -210,6 +199,7 @@ class MarketReader:
             raise StaleProjection()
         end = offset + limit
         return MarketPage(
+            local_cache_allowed=True,
             generation=projection.generation,
             as_of=projection.as_of,
             available_at=projection.available_at,

@@ -231,5 +231,19 @@
   "api.error.DATA_UNAVAILABLE": "Market data is currently unavailable.",
   "api.error.STALE_GENERATION": "The market projection has changed. Request its first page.",
   "api.error.INTERNAL_ERROR": "The request could not be completed.",
-  "api.error.UNVERIFIED_EVENT_EVIDENCE": "This route accepts manual or unknown event evidence."
+  "api.error.UNVERIFIED_EVENT_EVIDENCE": "This route accepts manual or unknown event evidence.",
+  "client.error.OFFLINE": "Server temporarily unavailable.",
+  "client.error.RATE_LIMITED": "Please wait before retrying.",
+  "client.error.SESSION_REQUIRED": "A valid test session is required.",
+  "client.error.ACCESS_DENIED": "Access is denied.",
+  "client.error.DEVICE_REVOKED": "Device access has been revoked.",
+  "client.error.PROFILE_CHANGED": "The active profile has changed.",
+  "client.error.CACHE_UNAVAILABLE": "Current cached data is unavailable.",
+  "client.error.CONFLICT": "This change needs review.",
+  "client.error.NOT_FOUND": "The resource was not found.",
+  "client.error.REJECTED": "The operation was rejected.",
+  "client.error.INVALID_RESPONSE": "The server returned an invalid response.",
+  "client.error.VAULT_UNAVAILABLE": "The system credential vault is unavailable.",
+  "client.error.LOCAL_STORAGE": "Local storage is unavailable.",
+  "client.error.QUEUE_FULL": "The local outbox is full."
 }

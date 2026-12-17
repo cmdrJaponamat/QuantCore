@@ -231,5 +231,19 @@
   "api.error.DATA_UNAVAILABLE": "Рыночные данные сейчас недоступны.",
   "api.error.STALE_GENERATION": "Рыночное представление обновилось. Запросите первую страницу.",
   "api.error.INTERNAL_ERROR": "Не удалось выполнить запрос.",
-  "api.error.UNVERIFIED_EVENT_EVIDENCE": "Этот маршрут принимает сделки с ручным или неизвестным происхождением."
+  "api.error.UNVERIFIED_EVENT_EVIDENCE": "Этот маршрут принимает сделки с ручным или неизвестным происхождением.",
+  "client.error.OFFLINE": "Сервер временно недоступен.",
+  "client.error.RATE_LIMITED": "Подождите перед повторной попыткой.",
+  "client.error.SESSION_REQUIRED": "Требуется действующая тестовая сессия.",
+  "client.error.ACCESS_DENIED": "Доступ запрещён.",
+  "client.error.DEVICE_REVOKED": "Доступ устройства отозван.",
+  "client.error.PROFILE_CHANGED": "Активный профиль изменился.",
+  "client.error.CACHE_UNAVAILABLE": "Актуальных данных в кэше нет.",
+  "client.error.CONFLICT": "Изменение требует проверки.",
+  "client.error.NOT_FOUND": "Ресурс не найден.",
+  "client.error.REJECTED": "Операция отклонена.",
+  "client.error.INVALID_RESPONSE": "Сервер вернул некорректный ответ.",
+  "client.error.VAULT_UNAVAILABLE": "Системное хранилище учётных данных недоступно.",
+  "client.error.LOCAL_STORAGE": "Локальное хранилище недоступно.",
+  "client.error.QUEUE_FULL": "Очередь исходящих изменений заполнена."
 }

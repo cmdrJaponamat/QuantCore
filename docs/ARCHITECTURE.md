@@ -48,6 +48,8 @@
 
 Central API TASK-020 использует FastAPI/Uvicorn, локальный тестовый контур сессий и PostgreSQL RLS. Общие рыночные ответы читаются из ограниченной опубликованной генерации. Рабочая DuckDB остаётся у Market Worker. В production API недоступен до утверждения и проверки OIDC и HTTPS. [Контракт v1](data/CENTRAL_API_V1.md) · [ADR-020](decisions/ADR-020-central-api.md)
 
+Локальный клиент TASK-021 использует платформонезависимые контракты API, OS vault и собственную SQLite. Ведёт отдельный журнал исходящих мутаций и активную привязку к серверному аккаунту и установке. Данные прежней области очищаются при переключении. [Контракт и эксплуатация клиента](data/LOCAL_CLIENT.md) · [ADR-021](decisions/ADR-021-local-client.md)
+
 ## Pull, Push и игровой мост
 
 [Матрица Lua API Forever](research/WOW_FOREVER_LUA_API.md) и [контракт WoW Bridge](data/WOW_BRIDGE_V1.md) фиксируют изученные интерфейсы, результаты статической проверки, правила импорта и ограничения EU live.

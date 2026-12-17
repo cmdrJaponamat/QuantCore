@@ -345,3 +345,77 @@ def test_transaction_decimal_and_unverified_evidence(api):
         409,
         "PERSONAL_REVISION_CONFLICT",
     )
+
+
+def test_real_central_api_client_restart_and_device_revocation(api, actors, tmp_path):
+    import httpx
+
+    from quantcore.central_contract import Mutation, Resource
+    from quantcore.client.credentials import MemoryVault
+    from quantcore.client.models import ClientCode, TestCredential
+    from quantcore.client.service import QuantCoreClient
+    from quantcore.client.settings import ClientSettings
+
+    http, tokens, sessions, now, *_ = api
+    user = actors[0]
+    device = uuid4()
+    registered = http.put(
+        f"{PREFIX}/devices/{device}",
+        headers=auth(tokens[0]),
+        json={
+            "id": str(device),
+            "display_name": "Synthetic client",
+            "base_revision": 0,
+            "mutation_id": str(uuid4()),
+        },
+    )
+    assert registered.status_code == 200
+    actor = user.model_copy(update={"installation_id": device})
+    token = sessions.issue(actor, frozenset(Scope))
+    credential = TestCredential(token=token, expires_at=now[0] + timedelta(minutes=10))
+    settings = ClientSettings(
+        _env_file=None, database=tmp_path / "portable.sqlite", retry_attempts=1
+    )
+    flags = {"offline": False, "drop_ack": False}
+    vault = MemoryVault()
+
+    def request(req):
+        if flags["offline"]:
+            raise httpx.ConnectError("offline", request=req)
+        delivered = http.request(req.method, str(req.url), headers=req.headers, content=req.content)
+        if flags["drop_ack"] and req.method == "PUT":
+            flags["drop_ack"] = False
+            raise httpx.ReadTimeout("Lost acknowledgement", request=req)
+        return httpx.Response(
+            delivered.status_code, headers=delivered.headers, content=delivered.content
+        )
+
+    def start():
+        return QuantCoreClient(settings, vault=vault, transport=httpx.MockTransport(request))
+
+    resource = Resource.GAME_PROFILES
+    draft = Mutation(
+        value=resource.model(id=uuid4(), game_namespace="synthetic", display_name="Test"),
+        base_revision=0,
+        mutation_id=uuid4(),
+    )
+    with start() as client:
+        assert client.activate(credential).installation_id == device
+        flags["offline"] = True
+        client.stage(resource, draft)
+        assert client.flush().stopped_on == ClientCode.OFFLINE
+        flags.update(offline=False, drop_ack=True)
+        assert client.flush().remaining == 1
+    with start() as client:
+        assert client.flush().acknowledged == 1
+        assert client.stage(resource, draft).replayed
+        assert client.refresh_personal(resource, draft.value.id).revision == 1
+        result = http.request(
+            "DELETE",
+            f"{PREFIX}/devices/{device}",
+            headers=auth(tokens[0]),
+            json={"mutation_id": str(uuid4()), "base_revision": 1},
+        )
+        assert result.status_code == 200
+        assert client.flush().stopped_on == ClientCode.DEVICE_REVOKED
+        assert not vault._credentials

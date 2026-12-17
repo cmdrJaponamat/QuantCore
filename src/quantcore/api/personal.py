@@ -5,54 +5,28 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, Query
-from pydantic import Field
 
-from quantcore.api.auth import Scope, Session
+from quantcore.api.auth import Session
 from quantcore.api.transport import APIError
-from quantcore.core.models import DomainModel
+from quantcore.central_contract import (
+    InstallationMutation,
+    Mutation,
+    MutationKey,
+    Page,
+    Resource,
+    Scope,
+    UserProfile,
+)
 from quantcore.personal.models import (
-    Balance,
-    Character,
     ClientInstallation,
-    GameProfile,
-    InventoryPosition,
-    Label,
     PersonalEntity,
     PersonalTransaction,
-    Portfolio,
-    PortfolioPosition,
     Record,
-    Wallet,
     WriteReceipt,
 )
 from quantcore.personal.repository import PersonalRepository, PersonalStorage
 
 PageLimit = Annotated[int, Query(ge=1, le=100)]
-
-
-class UserProfile(DomainModel):
-    account_id: UUID
-    installation_id: UUID
-    scopes: tuple[Scope, ...]
-
-
-class Page[T: PersonalEntity](DomainModel):
-    items: tuple[Record[T], ...]
-    next_after_id: UUID | None
-
-
-class MutationKey(DomainModel):
-    mutation_id: UUID
-    base_revision: Annotated[int, Field(strict=True, ge=0)]
-
-
-class Mutation[T: PersonalEntity](MutationKey):
-    value: T
-
-
-class InstallationMutation(MutationKey):
-    id: UUID
-    display_name: Label
 
 
 def _write(repo: PersonalRepository, resource_id: UUID, change: Mutation) -> WriteReceipt:
@@ -118,18 +92,15 @@ def personal_router(storage: PersonalStorage, require: Callable[[Scope], Callabl
             scopes=tuple(sorted(session.scopes)),
         )
 
-    for path, model in (
-        ("game-profiles", GameProfile),
-        ("characters", Character),
-        ("portfolios", Portfolio),
-        ("positions", PortfolioPosition),
-        ("wallets", Wallet),
-        ("balances", Balance),
-        ("inventory", InventoryPosition),
-        ("transactions", PersonalTransaction),
-    ):
-        _entity_routes(router, f"/personal/{path}", model, storage, require)
-    _entity_routes(router, "/devices", ClientInstallation, storage, require, writable=False)
+    for resource in Resource:
+        _entity_routes(
+            router,
+            resource.path,
+            resource.model,
+            storage,
+            require,
+            writable=resource != Resource.DEVICES,
+        )
 
     @router.put("/devices/{device_id}")
     def register_device(

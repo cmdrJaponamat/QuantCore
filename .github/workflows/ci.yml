@@ -37,17 +37,41 @@ jobs:
       - name: Install locked environment
         run: |
           uv python install
-          uv sync --locked --extra personal --extra server
+          uv sync --locked --extra personal --extra server --extra client
       - name: Run offline tests
         env:
           QUANTCORE_REQUIRE_POSTGRES_TESTS: "1"
           QUANTCORE_TEST_POSTGRES_ADMIN_DSN: >-
             host=127.0.0.1 port=${{ job.services.postgres.ports[5432] }}
             dbname=postgres user=postgres password=local-ci-only
-        run: uv run --offline --locked --extra personal --extra server pytest
+        run: uv run --offline --locked --extra personal --extra server --extra client pytest
       - name: Check style and formatting
         run: |
           uv run --offline --locked ruff check .
           uv run --offline --locked ruff format --check .
       - name: Build package
         run: uv build
+
+
+  client:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            uv_checksum: 26978cb79bfc8ce241cbe9d991003bd83a261c4e585d54c8a02901ee4783f806
+          - os: windows-latest
+            uv_checksum: 340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.16"
+          require-checksums: true
+          download-from-astral-mirror: false
+          checksum: ${{ matrix.uv_checksum }}
+      - run: uv sync --locked --extra client
+      - run: uv run --offline --locked --extra client pytest tests/client

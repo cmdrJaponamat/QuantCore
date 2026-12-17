@@ -1,6 +1,6 @@
 # ADR-020 — HTTP-граница центрального сервера
 
-**Статус — REVIEW.** Реализует [TASK-020](../tasks/TASK-020.md) на основе [ADR-017](ADR-017-multi-user-architecture.md) и [ADR-019](ADR-019-postgres-personal-domain.md).
+**Статус — DONE.** Реализует [TASK-020](../tasks/TASK-020.md) на основе [ADR-017](ADR-017-multi-user-architecture.md) и [ADR-019](ADR-019-postgres-personal-domain.md).
 
 | Решение | Основание и альтернативы |
 | --- | --- |

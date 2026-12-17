@@ -20,6 +20,7 @@ from quantcore.api.market import MarketPage, MarketReader, StaleProjection
 from quantcore.api.personal import PageLimit, personal_router
 from quantcore.api.settings import APISettings
 from quantcore.api.transport import APIError, ErrorResponse, RequestBoundary, error_response
+from quantcore.central_contract import API_V1
 from quantcore.config import Settings
 from quantcore.core.models import DomainModel
 from quantcore.observability.logging import configure_operational_logging
@@ -106,7 +107,7 @@ def create_app(
             allow_headers=["Authorization", "Content-Type"],
             expose_headers=["X-Request-ID", "Retry-After"],
         )
-    app.include_router(personal_router(storage, require), prefix="/api/v1")
+    app.include_router(personal_router(storage, require), prefix=API_V1)
 
     @app.exception_handler(APIError)
     async def api_error(request: Request, error: APIError) -> JSONResponse:
@@ -136,17 +137,17 @@ def create_app(
             failure = APIError(503, "DEPENDENCY_UNAVAILABLE")
         return error_response(request, failure)
 
-    @app.get("/api/v1/health", tags=["diagnostics"])
+    @app.get(f"{API_V1}/health", tags=["diagnostics"])
     def health() -> HealthResponse:
         return HealthResponse(status="OK")
 
-    @app.get("/api/v1/readiness", tags=["diagnostics"])
+    @app.get(f"{API_V1}/readiness", tags=["diagnostics"])
     def readiness() -> HealthResponse:
         if not storage.ready():
             raise APIError(503, "DEPENDENCY_UNAVAILABLE")
         return HealthResponse(status="READY")
 
-    @app.get("/api/v1/shared/market/offers", tags=["market"])
+    @app.get(f"{API_V1}/shared/market/offers", tags=["market"])
     def offers(
         session: Annotated[Session, Depends(require(Scope.MARKET))],
         limit: PageLimit = 50,

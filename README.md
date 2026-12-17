@@ -29,6 +29,15 @@ uv run --extra server quantcore-api
 
 Для запуска нужен runtime DSN одноразовой PostgreSQL из `QUANTCORE_PERSONAL_POSTGRES__DSN`. Сервер разработки слушает только loopback. `GET /api/v1/health` и `GET /api/v1/readiness` доступны для локальной диагностики. Личные запросы используют тестовую сессию из доверенной фикстуры. `quantcore-api --openapi` выводит контракт без открытия соединения. [Параметры и маршруты](docs/data/CENTRAL_API_V1.md)
 
+## Локальный клиент
+
+```bash
+uv sync --locked --extra client
+uv run --offline --locked --extra client pytest tests/client
+```
+
+Используйте `QuantCoreClient` с выданной на тестовом стенде сессией. Клиент хранит секрет в системном vault, а привязку, кэш и очередь изменений — в отдельной SQLite. [Интеграция и настройки](docs/data/LOCAL_CLIENT.md)
+
 ## Конфигурация
 
 Размер распакованного Bronze-конверта ограничен настройкой `QUANTCORE_RAW_MAX_UNCOMPRESSED_BYTES`. Значение по умолчанию — 67 108 864 байта. [Контракт архивов и результаты ревью](docs/PHASE_1_INDEPENDENT_REVIEW.md)

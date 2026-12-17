@@ -2,19 +2,12 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from enum import StrEnum
 from hashlib import sha256
 from secrets import token_urlsafe
 from threading import Lock
 
+from quantcore.central_contract import Scope as Scope
 from quantcore.personal.models import TrustedTenantContext
-
-
-class Scope(StrEnum):
-    READ = "personal:read"
-    WRITE = "personal:write"
-    DEVICES = "devices:manage"
-    MARKET = "market:read"
 
 
 @dataclass(frozen=True)
