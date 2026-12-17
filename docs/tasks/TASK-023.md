@@ -1,6 +1,6 @@
 # TASK-023 — Personal Data Synchronization
 
-**Статус — REVIEW.** TASK-022 и ADR-060 приняты. [Контракт v1](../data/PERSONAL_SYNC_V1.md) · [ADR-023](../decisions/ADR-023-personal-data-synchronization.md) · [Дорожная карта](../ROADMAP.md#task-023)
+**Статус — DONE.** TASK-022 и ADR-060 приняты. [Контракт v1](../data/PERSONAL_SYNC_V1.md) · [ADR-023](../decisions/ADR-023-personal-data-synchronization.md) · [Дорожная карта](../ROADMAP.md#task-023)
 
 Синтетический WoW Forever Addon → Bridge → Client → Central API → PostgreSQL проходит через существующую очередь. В тесте собственный Lua-аддон генерирует экспорт с подставными игровыми вызовами. Bridge по-прежнему помещает снимок в локальную очередь. Явное согласие, проверенный отпечаток синтетического файла и доверенный допуск значения на сервере открывают только специальную тестовую отправку. Реальные снимки сохраняются локально. Персональные данные не передаются в общий рыночный контур или обучение.
 

@@ -1,6 +1,6 @@
 # ADR-023 — Персональная синхронизация с курсорами и допуском
 
-**Статус — REVIEW.** Решение для [TASK-023](../tasks/TASK-023.md), основано на [ADR-019](ADR-019-postgres-personal-domain.md), [ADR-021](ADR-021-local-client.md) и [ADR-022](ADR-022-wow-addon-client-bridge.md).
+**Статус — DONE.** Решение для [TASK-023](../tasks/TASK-023.md), основано на [ADR-019](ADR-019-postgres-personal-domain.md), [ADR-021](ADR-021-local-client.md) и [ADR-022](ADR-022-wow-addon-client-bridge.md).
 
 | Решение | Основание и альтернативы |
 | --- | --- |
