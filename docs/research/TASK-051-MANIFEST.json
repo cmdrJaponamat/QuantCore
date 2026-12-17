@@ -1,0 +1,106 @@
+{
+  "task": "TASK-051",
+  "source": "Board H.10 dated release pages",
+  "terms_url": "https://www.federalreserve.gov/disclaimer.htm",
+  "policy_id": "board-h10-public-domain-research-20261217-v2",
+  "holdout_start": "2023-01-01T00:00:00Z",
+  "availability_rule": "following America/New_York midnight after HTTP Last-Modified; conservative bound, not exact first publication",
+  "pages": [
+    {
+      "release": "2012-03-05",
+      "url": "https://www.federalreserve.gov/releases/h10/20120305/",
+      "sha256": "33d98d6d92d0b83ae84fa4c4dbc03422226b1845061ca3548a224ccf603dd5c2",
+      "available_at": "2012-03-13T04:00:00+00:00",
+      "bytes": 20290,
+      "last_modified": "Mon, 12 Mar 2012 20:18:14 GMT"
+    },
+    {
+      "release": "2012-03-12",
+      "url": "https://www.federalreserve.gov/releases/h10/20120312/",
+      "sha256": "6b2d74f83884c9da7d0e15da63530b53ac31ca32f89fb6c4674cb48db191554d",
+      "available_at": "2012-03-20T04:00:00+00:00",
+      "bytes": 20292,
+      "last_modified": "Mon, 19 Mar 2012 20:16:40 GMT"
+    },
+    {
+      "release": "2012-03-19",
+      "url": "https://www.federalreserve.gov/releases/h10/20120319/",
+      "sha256": "04ed4a3f9ca27ccb89a56c22bca7aa44f1030e9901679fcce034c7190d41e268",
+      "available_at": "2012-03-27T04:00:00+00:00",
+      "bytes": 20292,
+      "last_modified": "Mon, 26 Mar 2012 20:19:16 GMT"
+    },
+    {
+      "release": "2012-03-26",
+      "url": "https://www.federalreserve.gov/releases/h10/20120326/",
+      "sha256": "fab423937ca32cc88490e5d8a24215d330f673785d1f4b98e88b736c52c3c591",
+      "available_at": "2012-04-03T04:00:00+00:00",
+      "bytes": 20292,
+      "last_modified": "Mon, 02 Apr 2012 20:17:13 GMT"
+    },
+    {
+      "release": "2012-04-02",
+      "url": "https://www.federalreserve.gov/releases/h10/20120402/",
+      "sha256": "70a931e66d7c777f3aef328abc21d48ecd3bf63719c929c4fc5a9391ea7d8f24",
+      "available_at": "2012-04-10T04:00:00+00:00",
+      "bytes": 20290,
+      "last_modified": "Mon, 09 Apr 2012 20:17:25 GMT"
+    },
+    {
+      "release": "2012-04-09",
+      "url": "https://www.federalreserve.gov/releases/h10/20120409/",
+      "sha256": "109cf6c3fd2460d84afa018a69ac13bc34a294184ae5234d57cc5244c049277b",
+      "available_at": "2012-04-17T04:00:00+00:00",
+      "bytes": 20517,
+      "last_modified": "Mon, 16 Apr 2012 20:16:48 GMT"
+    },
+    {
+      "release": "2012-04-16",
+      "url": "https://www.federalreserve.gov/releases/h10/20120416/",
+      "sha256": "50e38c751de6c8d991c246238b27f9fd5c33457379df0fb7d1907799251a0a6d",
+      "available_at": "2012-04-24T04:00:00+00:00",
+      "bytes": 20292,
+      "last_modified": "Mon, 23 Apr 2012 20:17:10 GMT"
+    },
+    {
+      "release": "2012-04-23",
+      "url": "https://www.federalreserve.gov/releases/h10/20120423/",
+      "sha256": "8f4c303ec29fd0f88af9526459657f65ae4962cb99ea78d12ca41641dbe7eb20",
+      "available_at": "2012-05-01T04:00:00+00:00",
+      "bytes": 20292,
+      "last_modified": "Mon, 30 Apr 2012 20:17:28 GMT"
+    },
+    {
+      "release": "2012-04-30",
+      "url": "https://www.federalreserve.gov/releases/h10/20120430/",
+      "sha256": "4373b1a4b177bce78947f76602d2a37851cb061c90b153514ecf6082b39cfdcc",
+      "available_at": "2012-05-08T04:00:00+00:00",
+      "bytes": 20292,
+      "last_modified": "Mon, 07 May 2012 20:18:01 GMT"
+    },
+    {
+      "release": "2012-05-07",
+      "url": "https://www.federalreserve.gov/releases/h10/20120507/",
+      "sha256": "b1ca4cec05fb00d5a887d4f05f6a87df90f7f117670c08ca2b47c5d15870058a",
+      "available_at": "2012-05-15T04:00:00+00:00",
+      "bytes": 19745,
+      "last_modified": "Mon, 14 May 2012 20:15:32 GMT"
+    },
+    {
+      "release": "2012-05-14",
+      "url": "https://www.federalreserve.gov/releases/h10/20120514/",
+      "sha256": "9a6c54c7a6359ba693fe64ea6406d2c20d5e688bde2eb08d365ab3ab0a4cb6dc",
+      "available_at": "2012-05-22T04:00:00+00:00",
+      "bytes": 20288,
+      "last_modified": "Mon, 21 May 2012 20:15:54 GMT"
+    },
+    {
+      "release": "2012-05-21",
+      "url": "https://www.federalreserve.gov/releases/h10/20120521/",
+      "sha256": "af86feacac8daaf354596bc42a59b64dcc0dc647a576d9df3242762f3878268c",
+      "available_at": "2012-05-30T04:00:00+00:00",
+      "bytes": 20288,
+      "last_modified": "Tue, 29 May 2012 20:15:11 GMT"
+    }
+  ]
+}

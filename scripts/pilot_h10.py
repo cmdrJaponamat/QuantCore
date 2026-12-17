@@ -45,6 +45,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--offline", action="store_true", help="Повтор из локальных файлов пилота")
+    parser.add_argument(
+        "--research-policy", action="store_true", help="Проверенный допуск производного отчёта v2"
+    )
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -87,10 +90,14 @@ def main() -> None:
     downloaded = time.perf_counter()
     now = datetime.now(UTC)
     policy = DataUsagePolicy(
-        usage_policy_id="board-h10-public-domain-pilot-20261217",
+        usage_policy_id=(
+            "board-h10-public-domain-research-20261217-v2"
+            if args.research_policy
+            else "board-h10-public-domain-pilot-20261217"
+        ),
         source_id="federal-reserve:h10",
         dataset_scope="h10:board-weekly-bilateral-rates",
-        policy_version="2026-12-17",
+        policy_version="2026-12-17-research-v2" if args.research_policy else "2026-12-17",
         terms_url="https://www.federalreserve.gov/disclaimer.htm",
         valid_from=datetime(2024, 1, 1, tzinfo=UTC),
         verified_at=datetime(2026, 12, 17, tzinfo=UTC),
@@ -99,6 +106,9 @@ def main() -> None:
         raw_storage_allowed=DataPermission.ALLOWED,
         normalized_storage_allowed=DataPermission.ALLOWED,
         historical_archive_allowed=DataPermission.ALLOWED,
+        derived_data_allowed=(
+            DataPermission.ALLOWED if args.research_policy else DataPermission.UNKNOWN
+        ),
         statistical_analysis_allowed=DataPermission.ALLOWED,
         export_allowed=DataPermission.ALLOWED,
         attribution_required=True,

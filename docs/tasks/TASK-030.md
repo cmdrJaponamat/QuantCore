@@ -1,6 +1,6 @@
 # TASK-030 — Market Feature Engineering
 
-**Статус — REVIEW.** TASK-058 принята владельцем. [Дорожная карта](../ROADMAP.md#task-030) · [Контракт и измерения](../research/FEATURE_ENGINE_V1.md) · [ADR-030](../decisions/ADR-030-causal-feature-engine.md)
+**Статус — DONE.** Владелец принял реализацию на коммите `a6fb2f235d4c93a2eaadcba7eb1416b16167b221`. TASK-058 принята владельцем. [Дорожная карта](../ROADMAP.md#task-030) · [Контракт и измерения](../research/FEATURE_ENGINE_V1.md) · [ADR-030](../decisions/ADR-030-causal-feature-engine.md)
 
 Реализован `quantcore.research.features`: отдельный причинный Feature Engine для каждой типизированной ценовой серии TASK-028. Параметры окон входят в стабильный хеш определения; расчёт доступен пакетом и последовательным `advance`. Признаки не заменяют пропуски нулями, не смешивают серии и не используют наблюдения, доступные после cutoff. Обучение и подбор параметров по holdout отсутствуют.
 
