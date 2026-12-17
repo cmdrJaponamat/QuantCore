@@ -16,6 +16,9 @@ dependencies = [
   "pydantic-settings>=2.12,<3",
 ]
 
+[project.scripts]
+quantcore = "quantcore.cli:entrypoint"
+
 [dependency-groups]
 dev = [
   "pytest>=9,<10",

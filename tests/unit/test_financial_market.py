@@ -1149,8 +1149,14 @@ def test_v5_quality_migration_preserves_bars_and_observations(tmp_path, market):
         assert storage.read_quality() == ()
 
 
-def test_scheduled_auction_trade_bars_retry_and_retention_share_duckdb(tmp_path, market):
+def test_scheduled_auction_trade_bars_retry_and_retention_share_duckdb(tmp_path, market, capsys):
+    from json import dumps, loads
+
+    from quantcore.adapters.base import SnapshotRequest
     from quantcore.adapters.synthetic import SyntheticScenario
+    from quantcore.cli.main import main
+    from quantcore.config import Settings
+    from quantcore.observability.inspection import Inspector
     from quantcore.scheduler.engine import Scheduler
     from quantcore.scheduler.models import (
         CollectionJob,
@@ -1220,10 +1226,40 @@ def test_scheduled_auction_trade_bars_retry_and_retention_share_duckdb(tmp_path,
     def clock():
         return moments[0]
 
+    state_path = tmp_path / "ops.sqlite"
+    database = tmp_path / "shared.duckdb"
+    cli_config = tmp_path / "synthetic-inspection.json"
+    cli_config.write_text(dumps({"state_path": str(state_path), "storage_path": str(database)}))
+
+    def json_command(*command):
+        assert main(["--config", str(cli_config), "--format", "json", *command]) == 0
+        return loads(capsys.readouterr().out)["data"]
+
+    assert json_command("config", "validate")["state_path"] == str(state_path)
     with (
         StateStore(tmp_path / "ops.sqlite") as state,
         DuckDBStorage(tmp_path / "shared.duckdb", clock=clock) as storage,
     ):
+        expiring_adapter = SyntheticAdapter(observed_at=OPEN - HOUR)
+        stale = expiring_adapter.fetch_snapshot(
+            SnapshotRequest(market=expiring_adapter.market_mapping)
+        )
+        policy = stale.usage_policy.model_copy(
+            update={
+                "usage_policy_id": "synthetic-scheduler-expiry",
+                "allowed_retention_period": 2 * HOUR,
+            }
+        )
+        stale = stale.model_copy(
+            update={
+                "usage_policy": policy,
+                "provenance": stale.provenance.model_copy(
+                    update={"usage_policy_id": policy.usage_policy_id}
+                ),
+            }
+        )
+        # Seed an explicitly authorized fixture through Storage, behind Collector's TTL guard.
+        storage.save_snapshot(stale)
         scheduler = Scheduler(
             config,
             state,
@@ -1256,6 +1292,7 @@ def test_scheduled_auction_trade_bars_retry_and_retention_share_duckdb(tmp_path,
             second = finish()
             assert set(second) == {"trade-bars", "retention"}
             assert second["trade-bars"].outcome.records_saved == 1
+            assert second["retention"].outcome.records_deleted == 5
             assert storage.read_bars(StorageFilter(as_of=OPEN))[0].is_closed is False
             (closed,) = storage.read_bars()
             assert closed.is_closed and closed.revision == 2
@@ -1266,6 +1303,23 @@ def test_scheduled_auction_trade_bars_retry_and_retention_share_duckdb(tmp_path,
             assert outage["offers"].status == JobStatus.RETRY_WAIT
             assert outage["offers"].next_attempt_at == OPEN + timedelta(hours=4.5)
             assert outage["retention"].status == JobStatus.SUCCESS
+            live = Inspector(Settings(), database, state_path, now=clock()).status()
+            assert live.supervisor.responsive and live.storage.status == "BUSY"
+            assert {job.job_id: job.phase for job in live.jobs}["offers"] == "RETRY_WAIT"
+            health = json_command("health")
+            assert {row["job_id"]: row["health"] for row in health["sources"]}[
+                "offers"
+            ] == "UNAVAILABLE"
+            snapshot = json_command("status")
+            assert {row["job_id"]: row["phase"] for row in snapshot["jobs"]}[
+                "offers"
+            ] == "RETRY_WAIT"
+            counts = {
+                row["job_id"]: row["metrics"]
+                for row in json_command("metrics")["counters_and_durations"]
+            }
+            assert counts["offers"]["failed"] == 1
+            assert counts["trade-bars"]["successful"] == 2
             moments[0] = OPEN + 4 * HOUR
             during_backoff = finish()
             assert during_backoff["trade-bars"].outcome.duplicates == 1
@@ -1279,3 +1333,12 @@ def test_scheduled_auction_trade_bars_retry_and_retention_share_duckdb(tmp_path,
             assert storage.read_quality()
         finally:
             scheduler.shutdown()
+    final = json_command("status")
+    assert final["supervisor"]["heartbeat"]["phase"] == "STOPPED"
+    outputs = {row["job_id"]: row for row in final["sources"]}
+    assert outputs["offers"]["last_observation_at"] == (
+        OPEN - timedelta(seconds=2)
+    ).isoformat().replace("+00:00", "Z")
+    assert outputs["offers"]["last_successful_request_at"] == (
+        OPEN + timedelta(hours=4.5)
+    ).isoformat().replace("+00:00", "Z")

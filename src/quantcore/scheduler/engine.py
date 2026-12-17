@@ -1,11 +1,13 @@
 """One coordinator, independent UTC schedules and bounded worker lanes."""
 
+import logging
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from json import dumps
+from os import getpid
 from random import random
 from threading import Event, Lock
 from time import monotonic
@@ -16,6 +18,8 @@ from pydantic import TypeAdapter
 from quantcore.collector.errors import ErrorCategory
 from quantcore.core.execution import ExecutionHooks, bounded_deadline, execution_scope
 from quantcore.core.models import Instant
+from quantcore.observability.logging import event
+from quantcore.observability.models import Heartbeat, OperationalSettings, SupervisorPhase
 from quantcore.scheduler.limits import ExecutionStopped, RequestLimiter
 from quantcore.scheduler.models import (
     JobCode,
@@ -34,6 +38,7 @@ from quantcore.scheduler.state import StateStore
 from quantcore.storage.base import StorageError, StoragePolicyError
 
 _INSTANT = TypeAdapter(Instant)
+_LOG = logging.getLogger(__name__)
 _SUCCESS = frozenset((JobStatus.SUCCESS, JobStatus.NO_UPDATE, JobStatus.EMPTY))
 _SUSPEND = frozenset(
     (
@@ -82,6 +87,7 @@ class Scheduler:
         steady: Callable[[], float] = monotonic,
         jitter: Callable[[], float] = random,
         pause: Callable[[Event, float], bool] = Event.wait,
+        observation: OperationalSettings | None = None,
     ) -> None:
         self.settings = settings
         self._store = store
@@ -95,6 +101,12 @@ class Scheduler:
         self._jobs = {job.job_id: job for job in settings.jobs if job.enabled}
         self._states: dict[str, JobState] = {}
         self._retry_deadlines: dict[str, float] = {}
+        self._observation = observation or OperationalSettings()
+        self._instance_id = uuid4().hex
+        self._started_at = self._now()
+        self._last_tick: datetime | None = None
+        self._heartbeat_due = float("-inf")
+        self._maintenance_due = float("-inf")
         self._limiter = RequestLimiter(settings.providers, store, self._now, steady)
         for job in self._jobs.values():
             executor = executors.get(job.job_id)
@@ -106,6 +118,8 @@ class Scheduler:
                 raise ValueError("JOB_EXECUTOR_OR_POLL_INTERVAL")
         for job in self._jobs.values():
             self._initialize(job)
+        self._publish(SupervisorPhase.STARTING)
+        self._heartbeat_due = float("-inf")
         self._network = ThreadPoolExecutor(settings.network_workers, "quantcore-pull")
         self._retention = ThreadPoolExecutor(1, "quantcore-retention")
 
@@ -156,9 +170,36 @@ class Scheduler:
                 )
         self._save(job.job_id, state)
 
-    def _save(self, job_id: str, state: JobState) -> None:
-        self._store.save(job_id, state)
+    def _save(self, job_id: str, state: JobState, *, report: JobReport | None = None) -> None:
+        if report is None:
+            self._store.save(job_id, state)
+        else:
+            self._store.save(
+                job_id, state, report=report, history_limit=self._observation.history_per_job
+            )
         self._states[job_id] = state
+
+    def _publish(self, phase: SupervisorPhase) -> None:
+        steady = self._steady()
+        if phase == SupervisorPhase.RUNNING and steady < self._heartbeat_due:
+            return
+        maintain = steady >= self._maintenance_due
+        self._store.heartbeat(
+            Heartbeat(
+                instance_id=self._instance_id,
+                pid=getpid(),
+                started_at=self._started_at,
+                updated_at=self._now(),
+                last_tick_at=self._last_tick,
+                phase=phase,
+                active_workers=len(self._futures),
+            ),
+            maintain=self._observation if maintain else None,
+            jobs=tuple(job.describe() for job in self.settings.jobs) if maintain else (),
+        )
+        self._heartbeat_due = steady + self._observation.heartbeat_interval_seconds
+        if maintain:
+            self._maintenance_due = steady + self._observation.maintenance_seconds
 
     @property
     def in_flight(self) -> int:
@@ -398,6 +439,19 @@ class Scheduler:
                     else state.last_missed_at,
                 }
             ),
+            report=report,
+        )
+        event(
+            _LOG,
+            logging.INFO if job.execution.kind == "COLLECTION" or success else logging.WARNING,
+            "JOB_FINISHED",
+            job_id=job_id,
+            correlation_id=work.run_id,
+            run_id=outcome.collection_run_id,
+            attempt=work.attempt,
+            status=report.status,
+            duration_seconds=report.duration_seconds,
+            error_code=outcome.code if job.execution.kind != "COLLECTION" else None,
         )
         return report
 
@@ -505,6 +559,8 @@ class Scheduler:
             else:
                 retention_busy = True
             self._dispatch(job, now)
+        self._last_tick = self._now()
+        self._publish(SupervisorPhase.RUNNING)
         return tuple(reports)
 
     def stop(self) -> None:
@@ -530,7 +586,9 @@ class Scheduler:
             tuple(self._futures.values()), timeout=self.settings.shutdown_timeout_seconds
         )
         try:
-            return self._harvest(), not pending
+            reports = self._harvest()
+            self._publish(SupervisorPhase.INCOMPLETE if pending else SupervisorPhase.STOPPED)
+            return reports, not pending
         finally:
             self._network.shutdown(wait=not pending)
             self._retention.shutdown(wait=not pending)

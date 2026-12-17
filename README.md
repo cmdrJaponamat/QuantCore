@@ -158,6 +158,18 @@ uv run --offline --locked python scripts/run_scheduler.py --config configs/sched
 
 Расписание, смещение и задержка публикации задаются для каждой задачи. Общий бюджет поставщика действует на его задания и повторы. `--trigger JOB_ID` запускает настроенный разовый Backfill, `--resume JOB_ID` снимает приостановку после исправления постоянной ошибки. [Пример конфигурации](configs/scheduler.example.json) · [Отчёты и эксплуатационные ограничения](docs/tasks/TASK-010.md)
 
+## Единый CLI и диагностика
+
+```bash
+uv run --offline --locked quantcore --help
+uv run --offline --locked quantcore --locale ru --config configs/scheduler.example.json config validate
+uv run --offline --locked quantcore --config configs/scheduler.example.json scheduler run --duration 6
+uv run --offline --locked quantcore --config configs/scheduler.example.json status --format json
+uv run --offline --locked quantcore collect --source synthetic
+```
+
+Команды `health`, `metrics` и `doctor` читают локальное состояние. `retention plan` показывает объём запланированной очистки, `retention execute` выполняет её явно. Сетевой режим единого CLI включается флагом `--allow-network`. Для разового сбора и Backfill по умолчанию действует `dry-run`. JSON-результаты выводятся в stdout, операционные логи — в stderr. [Команды, параметры и коды](docs/tasks/TASK-011.md)
+
 ## План межрыночных исследований
 
 Ревизия II предлагает раннее исследовательское подключение финансовых классов, событийный контур и сравнение моделей на совместимых временных окнах. Первым кандидатом после Crypto рассматривается Forex. Первый пользовательский продукт остаётся ориентирован на WoW Forever. Новые адаптеры и сценарии включаются по проверенным возможностям источников, правам и измеренной стоимости. [Дорожная карта](docs/ROADMAP.md) · [Протокол исследования](docs/research/CROSS_MARKET_PROTOCOL.md) · [План сравнения событийных источников](docs/research/EVENT_SOURCE_RESEARCH_PLAN.md)

@@ -12,6 +12,12 @@ from quantcore.collector.errors import ErrorCategory
 from quantcore.collector.models import CollectionMode
 from quantcore.core.enums import Resolution
 from quantcore.core.models import Count, DomainModel, Id, Instant, SourceMarketMapping
+from quantcore.observability.models import (
+    CleanupSummary,
+    ImportSummary,
+    JobDescriptor,
+    QualitySummary,
+)
 from quantcore.storage.retention import RetentionCode, RetentionOptions
 
 UTC_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -173,6 +179,25 @@ class JobDefinition(DomainModel):
     provider: Id | None = None
     request_limit: PositiveInt | None = None
 
+    def describe(self) -> JobDescriptor:
+        source, segment = None, None
+        if isinstance(self.execution, CollectionJob):
+            source, segment = self.execution.source_id, self.execution.market_segment_id
+        elif isinstance(self.execution, BackfillJob):
+            market = self.execution.request.market
+            source, segment = market.source_id, market.market_segment_id
+        return JobDescriptor(
+            job_id=self.job_id,
+            kind=self.execution.kind,
+            enabled=self.enabled,
+            source_id=source,
+            market_segment_id=segment,
+            provider=self.provider,
+            expected_update_seconds=self.schedule.expected_update_seconds
+            if self.schedule
+            else None,
+        )
+
     @model_validator(mode="after")
     def check_job(self) -> Self:
         market = not isinstance(self.execution, RetentionJob)
@@ -239,6 +264,11 @@ class JobOutcome(DomainModel):
     duplicates: Count | None = None
     records_deleted: Count | None = None
     files_deleted: Count | None = None
+    quality: QualitySummary | None = None
+    expected_update_seconds: Seconds | None = None
+    source_request_ok: StrictBool | None = None
+    cleanup: CleanupSummary | None = None
+    import_progress: ImportSummary | None = None
 
 
 class ScheduledWork(DomainModel):

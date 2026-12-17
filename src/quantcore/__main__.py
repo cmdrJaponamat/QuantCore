@@ -3,14 +3,14 @@
 import logging
 import sys
 
-from pydantic import ValidationError
-
-from quantcore import __version__
-from quantcore.config import Settings
-from quantcore.logging_config import configure_logging
-
 
 def main() -> int:
+    from pydantic import ValidationError
+
+    from quantcore import __version__
+    from quantcore.config import Settings
+    from quantcore.logging_config import configure_logging
+
     try:
         settings = Settings()
     except ValidationError as error:
@@ -27,4 +27,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        from quantcore.cli import entrypoint
+
+        raise SystemExit(entrypoint())
     raise SystemExit(main())

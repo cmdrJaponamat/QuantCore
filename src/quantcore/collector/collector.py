@@ -47,7 +47,8 @@ from quantcore.core.errors import (
     UnsupportedOperationError,
 )
 from quantcore.core.execution import before_request, checkpoint
-from quantcore.core.models import Instant, SnapshotIdentity
+from quantcore.core.models import Instant, MarketSnapshot, SnapshotIdentity
+from quantcore.observability.logging import event
 from quantcore.quality.engine import QualityEngine
 from quantcore.quality.models import QualityCode, QualityDecision, QualityDimension, QualityRule
 from quantcore.storage.base import (
@@ -177,13 +178,14 @@ class Collector:
         market_request = incoming.model_copy(update={"run_id": run_id})
         market = market_request.market
         market_id = market.market_segment_id or market.source_market_mapping_id
-        _LOG.info(
-            "collection_started run_id=%s source_id=%s market_id=%s mode=%s started_at=%s",
-            run_id,
-            market.source_id,
-            market_id,
-            request.mode,
-            started.isoformat(),
+        event(
+            _LOG,
+            logging.INFO,
+            "COLLECTION_STARTED",
+            run_id=run_id,
+            source_id=market.source_id,
+            market_id=market_id,
+            mode=request.mode,
         )
 
         assessment = self._quality.begin(
@@ -458,6 +460,15 @@ class Collector:
             else None,
             bars_closed=closed,
             bars_open=len(bars) - closed if bars is not None and closed is not None else None,
+            observation_at=(
+                snapshot.observed_at
+                if isinstance(snapshot, MarketSnapshot)
+                else max((min(bar.close_time, bar.received_at) for bar in bars), default=None)
+                if bars is not None
+                else None
+            )
+            if saved and saved.observations_written
+            else None,
             first_bar_open_at=min(bar.open_time for bar in bars) if bars else None,
             last_bar_open_at=max(bar.open_time for bar in bars) if bars else None,
             request_duration=response.request_duration if response else None,
@@ -495,31 +506,23 @@ class Collector:
             else None,
         )
         self._history.append(run)
-        _LOG.log(
+        event(
+            _LOG,
             logging.WARNING if error_category else logging.INFO,
-            "collection_finished run_id=%s source_id=%s market_id=%s mode=%s "
-            "finished_at=%s duration_seconds=%.6f status=%s received=%s validated=%s "
-            "rejected=%s saved=%s duplicates=%s revisions=%s save_status=%s raw_status=%s "
-            "error=%s http_status=%s retryable=%s retry_after=%s",
-            run.run_id,
-            run.source_id,
-            market_id,
-            run.collection_mode,
-            run.finished_at.isoformat(),
-            run.duration.total_seconds(),
-            run.status,
-            run.records_received,
-            run.records_validated,
-            run.records_rejected,
-            run.records_saved,
-            run.duplicate_count,
-            run.revision_count,
-            run.save_status,
-            run.raw_status,
-            run.error_category,
-            run.http_status,
-            run.retryable,
-            run.retry_after,
+            "COLLECTION_FINISHED",
+            run_id=run.run_id,
+            source_id=run.source_id,
+            market_id=market_id,
+            mode=run.collection_mode,
+            status=run.status,
+            duration_seconds=run.duration.total_seconds(),
+            records_received=run.records_received,
+            records_saved=run.records_saved,
+            duplicates=run.duplicate_count,
+            revisions=run.revision_count,
+            error_code=run.error_category,
+            http_status=run.http_status,
+            retryable=run.retryable,
         )
         return run
 

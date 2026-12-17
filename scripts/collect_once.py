@@ -1,25 +1,20 @@
 """Collect one market snapshot and display a metadata-only report."""
 
 from argparse import ArgumentParser
-from contextlib import ExitStack
-from datetime import UTC, datetime, timedelta
 from json import dumps
 from pathlib import Path
 from sys import stderr
 
 from pydantic import ValidationError
 
-from quantcore.adapters.base import MarketBarRequest, SnapshotRequest
-from quantcore.adapters.crypto.adapter import CCXTMarketAdapter
-from quantcore.adapters.synthetic import SyntheticAdapter
 from quantcore.adapters.umbral import UmbralMarketAdapter
 from quantcore.adapters.umbral.config import ATTRIBUTION, ATTRIBUTION_URL
-from quantcore.collector.collector import Collector
-from quantcore.collector.models import CollectionMode, CollectionRequest, CollectionStatus
+from quantcore.cli.actions import CollectionOptions, collect
+from quantcore.collector.models import CollectionMode, CollectionStatus
 from quantcore.config import Settings
 from quantcore.core.errors import AdapterError
 from quantcore.logging_config import configure_logging
-from quantcore.quality.engine import QualityEngine
+from quantcore.storage.base import StorageError
 from quantcore.storage.duckdb import DuckDBStorage
 
 _EXIT_CODES = {
@@ -40,57 +35,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         settings = Settings()
         configure_logging(settings.log_level)
-        with ExitStack() as resources:
-            if args.source == "synthetic":
-                adapter = SyntheticAdapter(observed_at=datetime.now(UTC) - timedelta(seconds=1))
-            elif args.source == "ccxt":
-                adapter = resources.enter_context(CCXTMarketAdapter())
-            else:
-                adapter = resources.enter_context(UmbralMarketAdapter())
-                print(f"{ATTRIBUTION} — {ATTRIBUTION_URL}", file=stderr)
-
-            storage = None
-            if mode == CollectionMode.PERSIST:
-                storage = DuckDBStorage(args.db or settings.data_dir / f"{args.source}.duckdb")
-                resources.callback(storage.close)
-            collector = Collector(adapter, storage=storage, quality=QualityEngine(settings.quality))
-            if isinstance(adapter, CCXTMarketAdapter):
-                reports = []
-                config = adapter.config
-                for symbol in config.symbols:
-                    for timeframe in config.timeframes:
-                        report = collector.collect(
-                            CollectionRequest(
-                                mode=mode,
-                                bar_request=MarketBarRequest(
-                                    market=adapter.market_mapping,
-                                    symbol=symbol,
-                                    timeframe=timeframe,
-                                    limit=config.limit,
-                                ),
-                            )
-                        )
-                        reports.append(report)
-                        if report.status in (
-                            CollectionStatus.FAILED,
-                            CollectionStatus.POLICY_BLOCKED,
-                        ):
-                            break
-                    if reports[-1].status in (
-                        CollectionStatus.FAILED,
-                        CollectionStatus.POLICY_BLOCKED,
-                    ):
-                        break
-            else:
-                reports = [
-                    collector.collect(
-                        CollectionRequest(
-                            mode=mode,
-                            snapshot_request=SnapshotRequest(market=adapter.market_mapping),
-                        )
-                    )
-                ]
-    except (ValidationError, AdapterError):
+        if args.source == "umbral":
+            print(f"{ATTRIBUTION} — {ATTRIBUTION_URL}", file=stderr)
+        reports = collect(
+            CollectionOptions(source=args.source, mode=mode),
+            settings,
+            args.db or settings.data_dir / f"{args.source}.duckdb",
+            database_factory=DuckDBStorage,
+            umbral_factory=UmbralMarketAdapter,
+        )
+    except (ValidationError, AdapterError, OSError, StorageError):
         print(
             dumps(
                 {"error_category": "CONFIGURATION", "message": "Проверьте переменные QUANTCORE_*."},

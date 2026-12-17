@@ -12,6 +12,8 @@ from quantcore.collector.models import CollectionRequest, CollectionStatus
 from quantcore.core.bars import BAR_PERIODS
 from quantcore.core.execution import checkpoint
 from quantcore.core.models import SnapshotIdentity, SourceMarketMapping
+from quantcore.observability.models import CleanupSummary, ImportSummary, QualitySummary
+from quantcore.quality.engine import QualityEngine
 from quantcore.scheduler.engine import JobExecutor, JobInvocation
 from quantcore.scheduler.models import (
     BackfillJob,
@@ -36,6 +38,7 @@ def collection_executor(
     storage: DuckDBStorage | None = None,
     raw: RawArchive | None = None,
     evidence: tuple[ConditionEvidence, ...] = (),
+    quality: QualityEngine | None = None,
 ) -> JobExecutor:
     if (
         task.source_id != adapter.source.source_id
@@ -54,7 +57,7 @@ def collection_executor(
         or (bars is not None and bars.timeframe not in caps.bar_resolutions)
     ):
         raise ValueError("UNSUPPORTED_COLLECTION_JOB")
-    collector = Collector(adapter, storage=storage, raw_archive=raw, clock=clock)
+    collector = Collector(adapter, storage=storage, raw_archive=raw, clock=clock, quality=quality)
     known: SnapshotIdentity | None = None
 
     def execute(invocation: JobInvocation) -> JobOutcome:
@@ -77,8 +80,23 @@ def collection_executor(
             retryable=run.retryable is True,
             retry_after=run.retry_after,
             collection_run_id=run.run_id,
+            source_request_ok=True if run.source_response_id is not None else None,
+            expected_update_seconds=frequency.total_seconds() if frequency else None,
             records_saved=run.records_saved,
             duplicates=run.duplicate_count,
+            quality=QualitySummary(
+                observed_at=run.observation_at if run.records_saved else None,
+                freshness=run.quality.freshness,
+                coverage=run.quality.completeness,
+                missing_intervals=run.quality.missing_intervals,
+                accepted=run.quality.accepted,
+                rejected=run.quality.rejected,
+                warnings=run.quality.accepted_with_warnings,
+                duplicate_deliveries=run.quality.duplicate_deliveries,
+                revisions=run.revision_count,
+            )
+            if run.quality
+            else None,
         )
 
     frequency = adapter.source.update_frequency
@@ -113,6 +131,13 @@ def retention_executor(
             retention_run_id=report.run_id,
             records_deleted=report.deleted_records,
             files_deleted=report.deleted_files,
+            cleanup=CleanupSummary(
+                pending=report.pending_operations,
+                failed=report.failed_operations,
+                expired=report.expired_records,
+                planned_files=report.planned_files,
+                reclaimed_bytes=report.measured_reclaimed_bytes,
+            ),
         )
 
     return JobExecutor(execute)
@@ -163,6 +188,12 @@ def backfill_executor(
             backfill_id=report.resume_id or checkpoint_id,
             records_saved=report.observations_stored,
             duplicates=report.duplicate_count,
+            import_progress=ImportSummary(
+                pages=report.pages_confirmed,
+                gaps=len(report.gaps),
+                resumed=invocation.attempt > 1 or task.request.resume_id is not None,
+                interrupted=report.status == BackfillStatus.INTERRUPTED,
+            ),
         )
 
     return JobExecutor(execute)

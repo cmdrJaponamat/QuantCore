@@ -81,6 +81,7 @@ class CollectionRun(DomainModel):
     timeframe: Resolution | None = None
     bars_closed: Count | None = None
     bars_open: Count | None = None
+    observation_at: Instant | None = Field(default=None, exclude_if=lambda value: value is None)
     first_bar_open_at: Instant | None = None
     last_bar_open_at: Instant | None = None
     covered_starts: tuple[Instant, ...] = Field(default=(), exclude_if=lambda value: not value)

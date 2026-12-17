@@ -30,6 +30,7 @@ from quantcore.core.enums import (
     QualitySeverity,
 )
 from quantcore.core.models import DataSource, MarketOfferSnapshot
+from quantcore.quality.freshness import classify_freshness
 from quantcore.quality.models import (
     AssessmentMode,
     Freshness,
@@ -683,24 +684,17 @@ class QualityEngine:
             published = None
         else:
             observed = published = None
-        stale_after = self.settings.stale_after
-        cadence = self.settings.expected_interval or source.update_frequency
-        if stale_after is None and cadence:
-            stale_after = 2 * cadence
-        state = Freshness.UNKNOWN
+        state = classify_freshness(
+            self.settings, now=now, observed=observed, cadence=source.update_frequency
+        )
         stale = None
-        if self._closed(now):
-            state = Freshness.NO_UPDATE_EXPECTED
-            stale = 0
-        elif observed is not None and stale_after is not None:
-            is_stale = now - observed > stale_after
+        if state != Freshness.UNKNOWN:
             stale = (
                 (len(result.observations) if isinstance(result, SnapshotResult) else 1)
-                if is_stale
+                if state == Freshness.STALE
                 else 0
             )
-            state = Freshness.STALE if is_stale else Freshness.FRESH
-            if is_stale:
+            if state == Freshness.STALE:
                 assessment.finding(
                     QualityRule.FRESHNESS, QualityDimension.FRESHNESS, QualityCode.STALE, _WARNING
                 )
