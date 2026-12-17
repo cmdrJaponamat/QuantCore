@@ -1,0 +1,16 @@
+[Unit]
+Description=QuantCore ECB prospective reference rate collector
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/QuantCore
+ExecStart=%h/.local/bin/uv run --offline --locked python scripts/run_ecb_prospective.py --config docs/config/ECB_PROSPECTIVE_SCHEDULER.json --workspace %h/.local/share/quantcore/ecb-prospective --allow-network
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=60
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

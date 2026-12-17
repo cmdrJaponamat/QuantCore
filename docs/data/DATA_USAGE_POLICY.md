@@ -82,6 +82,16 @@ FRED, другие источники или поздние изменённые
   входов. Исторический `point_in_time` — `UNKNOWN`, а не `ALLOWED`: ежегодный снимок
   подтверждает лишь содержание и момент **нынешнего получения**, не первоначальный
   выпуск. [Манифест и результаты](../research/ECB-HISTORICAL-DATASET-EXPANSION.md).
+- **Перспективные ECB EXR снимки.** Восемь тех же собственных прямых рядов ежедневно
+  получаются по [официальному API](https://data.ecb.europa.eu/help/api/data), отдельно
+  от исторической базы. Для policy ID `ecb-own-exr-prospective-20261217-v1` операции
+  `raw_storage`, `normalized_storage`, `historical_archive`, `derived_data`,
+  `statistical_analysis` и внутреннее `ml_training` — `ALLOWED` по той же политике
+  ESCB при атрибуции и неизменном raw. Последующее обучение пока не начато.
+  Коммерческая выдача конкретного результата остаётся `CONDITIONAL`.
+  `first_received_at` доказывает верхнюю границу доступности **этой полученной
+  версии**, не дату первой исторической публикации. Локальные ревизии считаются
+  от первого собственного снимка. [Порядок сбора](../operations/ECB_PROSPECTIVE_COLLECTION.md).
 - **Treasury Fiscal Data auctions.** [Лицензия API](https://fiscaldata.treasury.gov/api-documentation/)
   разрешает копировать, адаптировать и использовать опубликованные данные бесплатно,
   коммерчески и некоммерчески. Это относится к данным Fiscal Data о **первичных

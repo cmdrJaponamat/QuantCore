@@ -1,0 +1,56 @@
+{
+  "jobs": [
+    {
+      "job_id": "ecb-exr-prospective",
+      "execution": {
+        "kind": "ECB_CAPTURE",
+        "source_id": "ecb:exr",
+        "lookback_days": 7
+      },
+      "schedule": {
+        "interval_seconds": 86400,
+        "offset_seconds": 61200,
+        "misfire": "LATEST",
+        "misfire_grace_seconds": 3600,
+        "expected_update_seconds": 86400
+      },
+      "timeout_seconds": 90,
+      "retry": {
+        "max_attempts": 3,
+        "initial_delay_seconds": 30,
+        "max_delay_seconds": 120,
+        "budget_seconds": 600
+      },
+      "provider": "ecb",
+      "request_limit": 1
+    },
+    {
+      "job_id": "ecb-exr-immediate",
+      "execution": {
+        "kind": "ECB_CAPTURE",
+        "source_id": "ecb:exr",
+        "lookback_days": 7
+      },
+      "timeout_seconds": 90,
+      "retry": {
+        "max_attempts": 3,
+        "initial_delay_seconds": 30,
+        "max_delay_seconds": 120,
+        "budget_seconds": 600
+      },
+      "provider": "ecb",
+      "request_limit": 1
+    }
+  ],
+  "providers": {
+    "ecb": {
+      "rate": {
+        "requests": 1,
+        "window_seconds": 60
+      }
+    }
+  },
+  "network_workers": 1,
+  "tick_seconds": 1,
+  "shutdown_timeout_seconds": 30
+}

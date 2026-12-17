@@ -163,7 +163,17 @@ class BackfillJob(DomainModel):
     request: BackfillRequest
 
 
-type JobConfig = Annotated[CollectionJob | RetentionJob | BackfillJob, Field(discriminator="kind")]
+class ECBCaptureJob(DomainModel):
+    """One prospective receipt snapshot of the eight authorized ECB reference series."""
+
+    kind: Literal["ECB_CAPTURE"] = "ECB_CAPTURE"
+    source_id: Literal["ecb:exr"] = "ecb:exr"
+    lookback_days: Annotated[int, Field(ge=1, le=14)] = 7
+
+
+type JobConfig = Annotated[
+    CollectionJob | RetentionJob | BackfillJob | ECBCaptureJob, Field(discriminator="kind")
+]
 
 
 class JobDefinition(DomainModel):
@@ -183,6 +193,8 @@ class JobDefinition(DomainModel):
         source, segment = None, None
         if isinstance(self.execution, CollectionJob):
             source, segment = self.execution.source_id, self.execution.market_segment_id
+        elif isinstance(self.execution, ECBCaptureJob):
+            source = self.execution.source_id
         elif isinstance(self.execution, BackfillJob):
             market = self.execution.request.market
             source, segment = market.source_id, market.market_segment_id
@@ -201,7 +213,9 @@ class JobDefinition(DomainModel):
     @model_validator(mode="after")
     def check_job(self) -> Self:
         market = not isinstance(self.execution, RetentionJob)
-        manual = isinstance(self.execution, BackfillJob)
+        manual = isinstance(self.execution, BackfillJob) or (
+            isinstance(self.execution, ECBCaptureJob) and self.schedule is None
+        )
         if (
             manual != (self.schedule is None)
             or market != (self.provider is not None and self.request_limit is not None)
@@ -234,7 +248,7 @@ class SchedulerSettings(DomainModel):
                 continue
             source = (
                 execution.source_id
-                if isinstance(execution, CollectionJob)
+                if isinstance(execution, (CollectionJob, ECBCaptureJob))
                 else execution.request.market.source_id
             )
             assert job.provider is not None
@@ -246,7 +260,7 @@ class SchedulerSettings(DomainModel):
             ).mode
             == CollectionMode.PERSIST
             for job in active
-            if not isinstance(job.execution, RetentionJob)
+            if isinstance(job.execution, (CollectionJob, BackfillJob))
         ) and not any(isinstance(job.execution, RetentionJob) for job in active):
             raise ValueError("RETENTION_REQUIRED")
         return self
@@ -283,7 +297,7 @@ class ScheduledWork(DomainModel):
 class JobReport(DomainModel):
     job_id: Id
     run_id: Id
-    job_type: Literal["COLLECTION", "RETENTION", "BACKFILL"]
+    job_type: Literal["COLLECTION", "RETENTION", "BACKFILL", "ECB_CAPTURE"]
     scheduled_at: Instant
     started_at: Instant
     finished_at: Instant
