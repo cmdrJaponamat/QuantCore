@@ -1,6 +1,6 @@
 # TASK-031 — Feature Engine и качество признаков
 
-**Статус — REVIEW.** ECB Historical Dataset Expansion принята владельцем.
+**Статус — DONE.** Владелец принял TASK-031. ECB Historical Dataset Expansion принята ранее.
 [Дорожная карта](../ROADMAP.md#task-031) ·
 [Результаты](../research/TASK-031-FEATURE-QUALITY.md) ·
 [Проверка Treasury](../research/TREASURY-SECOND-CLASS-FOLLOWUP.md) ·
