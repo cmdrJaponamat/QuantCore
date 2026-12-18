@@ -37,7 +37,7 @@ jobs:
       - name: Install locked environment
         run: |
           uv python install
-          uv sync --locked --extra personal --extra server --extra client
+          uv sync --locked --extra personal --extra server --extra client --extra research
       - name: Install Lua 5.1 for the addon contract
         run: |
           sudo apt-get update
@@ -49,7 +49,7 @@ jobs:
           QUANTCORE_TEST_POSTGRES_ADMIN_DSN: >-
             host=127.0.0.1 port=${{ job.services.postgres.ports[5432] }}
             dbname=postgres user=postgres password=local-ci-only
-        run: uv run --offline --locked --extra personal --extra server --extra client pytest
+        run: uv run --offline --locked --extra personal --extra server --extra client --extra research pytest
       - name: Check style and formatting
         run: |
           uv run --offline --locked ruff check .

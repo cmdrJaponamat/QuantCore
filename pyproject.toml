@@ -22,6 +22,7 @@ quantcore-api = "quantcore.api.server:main"
 
 [project.optional-dependencies]
 client = ["keyring>=25,<26"]
+research = ["lightgbm==4.7.0", "numpy>=2,<3"]
 server = [
     "fastapi>=0.128,<1",
     "uvicorn>=0.40,<1",

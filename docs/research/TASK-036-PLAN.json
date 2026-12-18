@@ -1,0 +1,13 @@
+{
+  "version": "task036-1",
+  "dataset_sha256": "3b2a38db900cc3dd5dbaa90848c72bf7329ddaf23a027666ffc2974eca82b7a9",
+  "tuning_years": [2017, 2018, 2019],
+  "seed": 36,
+  "threads": 2,
+  "primary": {"horizon": 1, "scope": "pooled", "use_peer_factor": true},
+  "grid": [
+    {"num_leaves": 4, "min_data_in_leaf": 100, "learning_rate": 0.03, "rounds": 40},
+    {"num_leaves": 8, "min_data_in_leaf": 60, "learning_rate": 0.03, "rounds": 80},
+    {"num_leaves": 16, "min_data_in_leaf": 40, "learning_rate": 0.03, "rounds": 120}
+  ]
+}

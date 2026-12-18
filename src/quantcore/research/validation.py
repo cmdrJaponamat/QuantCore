@@ -242,19 +242,48 @@ def prepare_batches(dataset: Dataset, experiment: Experiment, year: int) -> tupl
         VALIDATION_START.year, HOLDOUT_START.year
     ):
         raise ValueError("unexpected_experiment_or_fold")
+    return _prepare_batches(dataset, experiment, year, _expected(dataset, experiment, year))
+
+
+def prepare_tuning_batches(
+    dataset: Dataset, experiment: Experiment, year: int
+) -> tuple[tuple[Batch, tuple[float, ...]], ...]:
+    """Evaluate parameter candidates exclusively inside train."""
+    if experiment.dataset_sha256 != dataset.manifest.dataset_sha256 or not (
+        FIRST_FOLD <= year < VALIDATION_START.year
+    ):
+        raise ValueError("unexpected_tuning_fold")
+    rows = tuple(
+        row
+        for row in dataset.train
+        if row.horizon == experiment.horizon
+        and row.origin.year == year
+        and row.baseline_eligible
+        and row.matched_weight > 0
+    )
+    labels = {(row.instrument, row.origin): row.target_log_return for row in rows}
+    return tuple(
+        (batch, tuple(labels[row.instrument, row.origin] for row in batch.predict))
+        for batch in _prepare_batches(dataset, experiment, year, rows)
+    )
+
+
+def _prepare_batches(
+    dataset: Dataset, experiment: Experiment, year: int, predict: tuple[Example, ...]
+) -> tuple[Batch, ...]:
     names = tuple(
         name
         for name in dataset.manifest.feature_order
         if experiment.use_peer_factor or name != FACTOR
     )
+    boundary = min(date(year, 1, 1), VALIDATION_START)
     train = tuple(
         row
         for row in dataset.train
         if row.horizon == experiment.horizon
-        and row.target_date < VALIDATION_START
+        and row.target_date < boundary
         and (experiment.scope == "individual" or row.matched_weight > 0)
     )
-    predict = _expected(dataset, experiment, year)
     units = INSTRUMENTS if experiment.scope == "individual" else ("pooled",)
     result = []
     for unit in units:

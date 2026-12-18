@@ -1,14 +1,11 @@
 """Regression tests for the frozen split and the paired validation gate."""
 
-import importlib
 import json
-from datetime import date, timedelta
-from decimal import Decimal
-from pathlib import Path
+from datetime import date
 
 import pytest
 
-from quantcore.research.training_data import FACTOR, DatasetConfig
+from quantcore.research.training_data import FACTOR
 from quantcore.research.validation import (
     Experiment,
     Prediction,
@@ -16,28 +13,6 @@ from quantcore.research.validation import (
     load_dataset,
     prepare_batches,
 )
-
-
-@pytest.fixture(scope="module")
-def bundle(tmp_path_factory):
-    root = tmp_path_factory.mktemp("task033")
-    with pytest.MonkeyPatch.context() as monkeypatch:
-        monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
-        builder = importlib.import_module("scripts.build_ecb_training_data")
-        dates = tuple(
-            date(year, 1, 1) + timedelta(days=i) for year in range(2019, 2023) for i in range(160)
-        )
-        panel = {
-            c: {day: Decimal(100 + (index * (offset + 2)) % 67) for index, day in enumerate(dates)}
-            for offset, c in enumerate(("AUD", "CAD", "CHF", "GBP", "JPY", "NZD", "SEK", "USD"))
-        }
-        monkeypatch.setattr(builder, "_read_preholdout", lambda _: (panel, "a" * 64))
-        output = root / "artifacts"
-        summary = builder.build(root, output, DatasetConfig())
-    # A legacy workspace may contain a holdout artifact; the verifier must ignore it.
-    (output / "holdout.jsonl").mkdir()
-    digest = summary["dataset_sha256"]
-    return output, digest, load_dataset(output, expected_sha256=digest)
 
 
 def experiment(bundle, *, scope="pooled", horizon=1, use_peer_factor=True):
@@ -69,7 +44,7 @@ def test_batches_freeze_train_dates_group_and_exclude_predict_targets(bundle):
     (first,) = prepare_batches(data, pooled, 2020)
     (final,) = prepare_batches(data, pooled, 2022)
     assert first.train == final.train
-    assert all(row.inputs.origin.year == 2019 for row in final.train)
+    assert {row.inputs.origin.year for row in final.train} == {2016, 2017, 2018, 2019}
     assert all(row.origin.year == 2022 and not hasattr(row, "target") for row in final.predict)
     same_date = final.predict[:8]
     assert len({row.origin for row in same_date}) == 1
