@@ -1,0 +1,26 @@
+# Карта QuantCore
+
+Выберите область работы и читайте связанный раздел или карточку.
+Режим работы описан в [AGENTS.md](AGENTS.md).
+
+| Область | Код и входы | Где проверять |
+| --- | --- | --- |
+| Домен и конфигурация | [core](src/quantcore/core/), [config.py](src/quantcore/config.py), [шаблоны](configs/) | [unit](tests/unit/), [схема](docs/DATA_SCHEMA.md), [настройки](docs/data/CONFIGURATION.md) |
+| Сбор и обработка | [adapters](src/quantcore/adapters/), [connectors](src/quantcore/connectors/), [collector](src/quantcore/collector/), [backfill](src/quantcore/backfill/), [quality](src/quantcore/quality/), [storage](src/quantcore/storage/) | [unit](tests/unit/), [integration](tests/integration/), [политика данных](docs/data/DATA_USAGE_POLICY.md) |
+| Запуск и диагностика | `quantcore`, [cli](src/quantcore/cli/), [scheduler](src/quantcore/scheduler/), [observability](src/quantcore/observability/), [развёртывание](deploy/), [скрипты](scripts/) | [README](README.md), [инструкции эксплуатации](docs/operations/) |
+| API, клиент и WoW | `quantcore-api`, [api](src/quantcore/api/), [personal](src/quantcore/personal/), [client](src/quantcore/client/), [аддон](addons/QuantCoreForever/) | [client](tests/client/), [contract](tests/contract/), [integration](tests/integration/), [архитектура API](docs/ARCHITECTURE.md#api-безопасность-и-синхронизация) |
+| Аналитика, события и ML | [research](src/quantcore/research/), [скрипты](scripts/) | [локальные правила](src/quantcore/research/AGENTS.md), [тесты](tests/research/), [протоколы и отчёты](docs/research/) |
+
+| Что нужно узнать | Авторитетный источник |
+| --- | --- |
+| Назначение проекта | [PROJECT.md](PROJECT.md) |
+| Действующая архитектура и принятые решения | [Архитектура](docs/ARCHITECTURE.md), конкретное решение в [ADR](docs/decisions/) |
+| Планирование, зависимости и допуск | Соответствующий раздел [дорожной карты](docs/ROADMAP.md) |
+| Объём и приёмка | Конкретная [карточка](docs/tasks/) или раздел [BACKLOG](docs/tasks/BACKLOG.md), исходные требования фазы в [PHASE_1](docs/PHASE_1.md) |
+| Обязательные инструкции, Git и перенос работы | [AGENTS.md](AGENTS.md), [WORKFLOW.md](docs/WORKFLOW.md) для работы между ПК |
+| Версии и проверки | [pyproject.toml](pyproject.toml), [uv.lock](uv.lock), [CI](.github/workflows/ci.yml) |
+| История и фактические результаты | [Журнал](docs/CHANGELOG.md), карточка, отчёт и связанный коммит |
+
+REVIEW в ADR означает предложение до приёмки. Исторический отчёт
+описывает свой этап. Актуальный статус берите из документа,
+отвечающего за соответствующий уровень планирования.

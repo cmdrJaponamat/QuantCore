@@ -1,6 +1,6 @@
 # ADR-067 — Универсальная обработка внешних событий
 
-**REVIEW · предложение по TASK-053 и TASK-054.**
+**DONE · архитектурное решение по TASK-053 и TASK-054 принято.**
 База `10783b0`. Развивает [ADR-066](ADR-066-event-driven-multi-model.md)
 и [Event v1](../research/EVENT-ML-RESEARCH-PROTOCOL.md#контракт-event-v1).
 [Контракты, проверки применимости и план](../research/UNIVERSAL-EVENT-CONTRACT.md).

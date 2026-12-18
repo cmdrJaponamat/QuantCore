@@ -125,7 +125,7 @@ NO_SIGNAL. Пилот GDELT обслуживается существующим 
 продуктового контура. [ADR-066](decisions/ADR-066-event-driven-multi-model.md)
 · [Исследовательский протокол](research/EVENT-ML-RESEARCH-PROTOCOL.md)
 
-На REVIEW представлен [ADR-067](decisions/ADR-067-universal-event-processing.md)
+Принят [ADR-067](decisions/ADR-067-universal-event-processing.md)
 с аудитом и схемой универсальной обработки событий. Действующий
 процессор и форматы снимков сохраняются до отдельного решения.
 

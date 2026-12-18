@@ -461,7 +461,7 @@
 - **Блокеры.** Для оценки на реальном покрытии нужны допустимые упоминания, справочники и проверяемые эталоны.
 - **Отдельный исследовательский этап — DONE.** [Слепая оценка EUR/USD](../research/EXPERT-EVENT-CLASSIFICATION.md) на 1 000 событиях. Предыдущий этап связей принят технически. Предварительные метки LLM требуют независимой проверки. Статус всей TASK-054 не менялся.
 - **GDELT Enrichment Final Evaluation — DONE.** [Проверка 188 UNKNOWN](../research/GDELT-FINAL.md) поддерживает выборочное расширение с независимой проверкой. Рабочий классификатор сохранён.
-- **Universal Event Processing Strategy — REVIEW.** [Проект для TASK-053 и TASK-054](../decisions/ADR-067-universal-event-processing.md) охватывает аудит, контракты и порядок перехода. Реализация требует отдельного решения.
+- **Universal Event Processing Strategy — DONE.** [ADR-067](../decisions/ADR-067-universal-event-processing.md) принят. Реализация требует отдельного решения.
 
 ### TASK-055
 
