@@ -1,6 +1,6 @@
 # Historical Event Data & Market Expansion
 
-**Статус — REVIEW · 18.12.2026.** [ADR-066](../decisions/ADR-066-event-driven-multi-model.md)
+**Статус — DONE · 18.12.2026.** [ADR-066](../decisions/ADR-066-event-driven-multi-model.md)
 принята. Домашний ПК — единственный исследовательский сервер.
 Реестр и граф [дорожной карты](../ROADMAP.md) не менялись.
 
@@ -218,3 +218,5 @@ CalendarRevision без хэша и receipt, которые добавляютс
 holdout 2023–2025 не читался, исторический PIT ECB — 0.
 TASK-063 отложена, TASK-038 закрыта, TASK-001 BLOCKED.
 Регулярный сбор ECB и GDELT продолжен.
+
+[Historical Event Archive & Market Reaction Research](HISTORICAL-EVENT-ARCHIVE.md) — REVIEW.

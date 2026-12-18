@@ -1,0 +1,23 @@
+{
+  "dataset_sha256": "3b2a38db900cc3dd5dbaa90848c72bf7329ddaf23a027666ffc2974eca82b7a9",
+  "analysis_year": 2010,
+  "training_months": 6,
+  "baseline_quantile": 0.9,
+  "event_exposure_quantile": 0.75,
+  "future_publication_windows": [1, 5, 20],
+  "comparison_family": 4,
+  "novelty_lookback_days": 28,
+  "block_publications": 10,
+  "bootstrap_draws": 3999,
+  "seed": 35,
+  "countries": {
+    "AUD": "AUS",
+    "CAD": "CAN",
+    "CHF": "CHE",
+    "GBP": "GBR",
+    "JPY": "JPN",
+    "NZD": "NZL",
+    "SEK": "SWE",
+    "USD": "USA"
+  }
+}

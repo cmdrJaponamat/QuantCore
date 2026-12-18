@@ -1,0 +1,16 @@
+{
+  "first_year": 2010,
+  "last_year": 2022,
+  "wire_bytes": 120000000000,
+  "permanent_bytes": 150000000000,
+  "temporary_bytes": 50000000000,
+  "max_rss_bytes": 4000000000,
+  "free_disk_fraction": 0.20,
+  "min_available_ram_bytes": 4000000000,
+  "duckdb_memory_mib": 768,
+  "max_member_wire_bytes": 300000000,
+  "max_member_expanded_bytes": 2000000000,
+  "requests_per_second": 2,
+  "allowed_missing_daily": 4,
+  "timeout_seconds": 35
+}
