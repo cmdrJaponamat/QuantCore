@@ -11,6 +11,17 @@
 | API, клиент и WoW | `quantcore-api`, [api](src/quantcore/api/), [personal](src/quantcore/personal/), [client](src/quantcore/client/), [аддон](addons/QuantCoreForever/) | [client](tests/client/), [contract](tests/contract/), [integration](tests/integration/), [архитектура API](docs/ARCHITECTURE.md#api-безопасность-и-синхронизация) |
 | Аналитика, события и ML | [библиотека](src/quantcore/research/), [исследовательские команды](scripts/research/) | [локальные правила](src/quantcore/research/AGENTS.md), [тесты](tests/research/), [протоколы и отчёты](docs/research/) |
 
+| Публичная точка входа | Внутренние границы |
+| --- | --- |
+| [DuckDBStorage](src/quantcore/storage/duckdb.py) | Транзакции и запись в классе, as-of выборки снимков и предложений в [snapshots](src/quantcore/storage/snapshots.py). |
+| [QualityEngine](src/quantcore/quality/engine.py) | Координация проверок и история в движке, [сбор результатов](src/quantcore/quality/assessment.py), [покрытие и свежесть](src/quantcore/quality/coverage.py). |
+| [PostgresPersonalStore](src/quantcore/personal/postgres.py) | Пул и установка контекста в хранилище, операции и страницы синхронизации в [репозитории](src/quantcore/personal/postgres_repository.py). |
+| [Inspector](src/quantcore/observability/inspection.py) | Отчёты и диагностика в инспекторе, [read-only чтение источников](src/quantcore/observability/inspection_sources.py). |
+| [Collector](src/quantcore/collector/collector.py) | Оркестрация, авторизация и запись в сборщике, [получение и проверка ответов](src/quantcore/collector/responses.py). |
+| [Scheduler](src/quantcore/scheduler/engine.py) | Координатор расписания и состояния, [исполнение заданий и лимиты запросов](src/quantcore/scheduler/worker.py). |
+| [LocalStore](src/quantcore/client/sqlite.py) | Транзакции, привязка профиля и очередь в хранилище, [кэш, tombstone и курсор](src/quantcore/client/sqlite_cache.py). |
+| [BackfillEngine](src/quantcore/backfill/engine.py) | Обход страниц и контрольные точки в движке, [интервалы покрытия и итоговый отчёт](src/quantcore/backfill/reporting.py). |
+
 | Группа скриптов | Назначение |
 | --- | --- |
 | Operational · [scripts/](scripts/) | Сборщики, импорт, обработка архива и диагностика по прежним путям. Здесь же находятся совместимые точки входа для перенесённых действующих команд и локального сценария завершения импорта GDELT. |

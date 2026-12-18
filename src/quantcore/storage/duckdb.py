@@ -16,21 +16,17 @@ from pydantic import TypeAdapter
 
 from quantcore.adapters.base import (
     HistoryResult,
-    InstrumentCatalog,
     MarketBarResult,
     SnapshotResult,
 )
 from quantcore.core.bars import BarInput, BarInputKind, MarketBar
 from quantcore.core.enums import VerificationStatus
 from quantcore.core.models import (
-    DataProvenance,
     DataQualityIssue,
     DataUsagePolicy,
     Instant,
     MarketOfferSnapshot,
-    MarketSnapshot,
     SourceMarketMapping,
-    SourceResponse,
 )
 from quantcore.quality.engine import Assessment
 from quantcore.quality.models import QualityReport
@@ -92,22 +88,16 @@ from quantcore.storage.schema import (
     SCHEMA_VERSION,
     encode_decimal,
 )
+from quantcore.storage.snapshots import (
+    OFFER_COLUMNS,
+    SNAPSHOT_KEY,
+    read_offers,
+    select_offers,
+    select_snapshots,
+)
 
 _INSTANT = TypeAdapter(Instant)
 _ISSUES = TypeAdapter(tuple[DataQualityIssue, ...])
-_KEY = "source_id, market_key, snapshot_id, revision"
-_OBSERVATION_SELECTION = ", ".join(f"o.{column}" for column in OBSERVATION_COLUMNS)
-_STORED_SELECTION = """
-    s.snapshot_json, s.market_json, r.response_json, r.provenance_json,
-    p.policy_json, r.status, CAST(r.ingested_at AS VARCHAR),
-    CAST(s.available_at AS VARCHAR), CAST(s.expires_at AS VARCHAR),
-    s.catalog_json, s.quality_issues_json
-"""
-_DELIVERY_JOIN = """
-    JOIN source_responses r
-      ON r.source_id = s.source_id AND r.response_id = s.first_response_id
-    JOIN data_usage_policies p ON p.source_id = r.source_id AND p.policy_id = r.policy_id
-"""
 
 
 def _digest(value: object) -> str:
@@ -409,39 +399,11 @@ class DuckDBStorage:
                 ),
             )
         )
-        previous = self._db.execute(
-            """
-            SELECT delivery_fingerprint, snapshot_id, revision, CAST(expires_at AS VARCHAR),
-                   json_extract_string(response_json, '$.bronze_archive_id')
-            FROM source_responses WHERE source_id = ? AND response_id = ?
-        """,
-            [source, response.response_id],
-        ).fetchone()
-        if previous is not None:
-            if previous[0] != delivery_fingerprint:
-                raise StorageConflictError("Идентификатор доставки уже занят другим ответом.")
-            if previous[3] is not None and _INSTANT.validate_python(previous[3]) <= now:
-                raise StoragePolicyError("Истёк разрешённый срок хранения доставки.")
-            if snapshot is not None:
-                self._tighten_expiry(source, market_key, previous[1], previous[2], expiry)
-            if archive_id is not None and previous[4] != archive_id:
-                if previous[4] is not None:
-                    raise StorageConflictError("Доставка уже связана с другим объектом Bronze.")
-                self._db.execute(
-                    """
-                    UPDATE source_responses SET response_json = ?
-                    WHERE source_id = ? AND response_id = ?
-                """,
-                    [response_json, source, response.response_id],
-                )
-            return SaveResult(
-                status=SaveStatus.NO_UPDATE if snapshot is None else SaveStatus.DUPLICATE,
-                delivery_replayed=True,
-                snapshot_id=previous[1],
-                revision=previous[2],
-                duplicates=len(rows),
-                rejected=rejected,
-            )
+        replay = self._replay_snapshot_delivery(
+            result, market_key, delivery_fingerprint, response_json, now, expiry, len(rows)
+        )
+        if replay is not None:
+            return replay
 
         self._ensure_policy(policy)
 
@@ -606,6 +568,54 @@ class DuckDBStorage:
             rejected=rejected,
             new_revisions=int(bool(history)),
         )
+
+    def _replay_snapshot_delivery(
+        self,
+        result: SnapshotResult,
+        market_key: str,
+        delivery_fingerprint: str,
+        response_json: str,
+        now: datetime,
+        expiry: datetime | None,
+        offer_count: int,
+    ) -> SaveResult | None:
+        response = result.response
+        source = result.market.source_id
+        archive_id = response.bronze_archive_id
+        previous = self._db.execute(
+            """
+            SELECT delivery_fingerprint, snapshot_id, revision, CAST(expires_at AS VARCHAR),
+                   json_extract_string(response_json, '$.bronze_archive_id')
+            FROM source_responses WHERE source_id = ? AND response_id = ?
+        """,
+            [source, response.response_id],
+        ).fetchone()
+        if previous is not None:
+            if previous[0] != delivery_fingerprint:
+                raise StorageConflictError("Идентификатор доставки уже занят другим ответом.")
+            if previous[3] is not None and _INSTANT.validate_python(previous[3]) <= now:
+                raise StoragePolicyError("Истёк разрешённый срок хранения доставки.")
+            if result.snapshot is not None:
+                self._tighten_expiry(source, market_key, previous[1], previous[2], expiry)
+            if archive_id is not None and previous[4] != archive_id:
+                if previous[4] is not None:
+                    raise StorageConflictError("Доставка уже связана с другим объектом Bronze.")
+                self._db.execute(
+                    """
+                    UPDATE source_responses SET response_json = ?
+                    WHERE source_id = ? AND response_id = ?
+                """,
+                    [response_json, source, response.response_id],
+                )
+            return SaveResult(
+                status=SaveStatus.NO_UPDATE if result.snapshot is None else SaveStatus.DUPLICATE,
+                delivery_replayed=True,
+                snapshot_id=previous[1],
+                revision=previous[2],
+                duplicates=offer_count,
+                rejected=response.records_rejected or 0,
+            )
+        return None
 
     def _ensure_policy(self, policy: DataUsagePolicy) -> None:
         source = policy.source_id
@@ -773,106 +783,6 @@ class DuckDBStorage:
             [source, market_key, snapshot_id, revision, *map(list, zip(*rows, strict=True))],
         )
 
-    def _visible(
-        self,
-        selection: StorageFilter,
-        *,
-        snapshot_id: str | None = None,
-        revision: int | None = None,
-    ) -> tuple[str, list]:
-        now = self._now()
-        cutoff = min(selection.as_of, now) if selection.as_of is not None else now
-        expiry = "least(s.expires_at, scope.expires_at, receipt.expires_at)"
-        conditions = ["available_at <= ?", f"({expiry} IS NULL OR {expiry} > ?)"]
-        params = [cutoff, now]
-        for field, value in (
-            ("source_id", selection.source_id),
-            ("market_segment_id", selection.market_segment_id),
-            ("source_market_mapping_id", selection.source_market_mapping_id),
-            ("snapshot_id", snapshot_id),
-            ("revision", revision),
-        ):
-            if value is not None:
-                conditions.append(f"{field} = ?")
-                params.append(value)
-        for operator, value in ((">=", selection.start), ("<", selection.end)):
-            if value is not None:
-                conditions.append(f"observed_at {operator} ?")
-                params.append(value)
-        return (
-            f"""
-            WITH visible AS (
-                SELECT s.* REPLACE ({expiry} AS expires_at)
-                FROM market_snapshots s
-                LEFT JOIN effective_retention_deadlines scope ON scope.retention_key =
-                    retention_key(['snapshot', s.source_id, s.market_key, s.snapshot_id])
-                LEFT JOIN effective_retention_deadlines receipt ON receipt.retention_key =
-                    retention_key(['response', s.source_id, s.first_response_id])
-                WHERE {" AND ".join(conditions)}
-                QUALIFY row_number() OVER (
-                    PARTITION BY source_id, market_key, snapshot_id
-                    ORDER BY CASE completeness WHEN 'COMPLETE' THEN 0
-                                                WHEN 'PARTIAL' THEN 1 ELSE 2 END,
-                             coalesce(published_at, available_at) DESC, revision DESC
-                ) = 1
-            )
-        """,
-            params,
-        )
-
-    def _select_snapshots(
-        self,
-        selection: StorageFilter,
-        *,
-        snapshot_id: str | None = None,
-        revision: int | None = None,
-    ) -> tuple[StoredSnapshot, ...]:
-        visible, params = self._visible(selection, snapshot_id=snapshot_id, revision=revision)
-        instrument = ""
-        if selection.instrument_id is not None:
-            instrument = f"""
-                WHERE EXISTS (
-                    SELECT 1 FROM market_offer_observations o JOIN visible v USING ({_KEY})
-                    WHERE v.source_id = s.source_id AND v.market_key = s.market_key
-                      AND v.snapshot_id = s.snapshot_id AND v.revision = s.revision
-                      AND o.instrument_id = ?
-                )
-            """
-            params.append(selection.instrument_id)
-        rows = self._db.execute(
-            f"{visible} SELECT {_STORED_SELECTION} FROM visible s {_DELIVERY_JOIN} {instrument} "
-            "ORDER BY s.observed_at, s.source_id, s.market_key, s.snapshot_id",
-            params,
-        ).fetchall()
-        return tuple(
-            StoredSnapshot(
-                snapshot=MarketSnapshot.model_validate_json(snap),
-                market=SourceMarketMapping.model_validate_json(market),
-                response=SourceResponse.model_validate_json(response),
-                provenance=DataProvenance.model_validate_json(provenance),
-                usage_policy=DataUsagePolicy.model_validate_json(policy),
-                status=status,
-                ingested_at=ingested,
-                available_at=available,
-                expires_at=expiry,
-                catalog=InstrumentCatalog.model_validate_json(catalog) if catalog else None,
-                quality_issues=_ISSUES.validate_json(issues),
-            )
-            for (
-                snap,
-                market,
-                response,
-                provenance,
-                policy,
-                status,
-                ingested,
-                available,
-                expiry,
-                catalog,
-                issues,
-            ) in rows
-        )
-
     def get_snapshot(
         self,
         source_id: str,
@@ -883,14 +793,14 @@ class DuckDBStorage:
         as_of: datetime | None = None,
     ) -> StoredSnapshot | None:
         with self._lock:
-            rows = self._select_snapshots(
-                StorageFilter(
-                    source_id=source_id,
-                    source_market_mapping_id=source_market_mapping_id,
-                    as_of=as_of,
-                ),
-                snapshot_id=snapshot_id,
-                revision=revision,
+            selection = StorageFilter(
+                source_id=source_id,
+                source_market_mapping_id=source_market_mapping_id,
+                as_of=as_of,
+            )
+            now = self._now()
+            rows = select_snapshots(
+                self._db, now, selection, snapshot_id=snapshot_id, revision=revision
             )
             if len(rows) > 1:
                 raise StorageConflictError("Уточните исходный рынок для неоднозначного ключа.")
@@ -898,25 +808,8 @@ class DuckDBStorage:
 
     def list_snapshots(self, selection: StorageFilter | None = None) -> tuple[StoredSnapshot, ...]:
         with self._lock:
-            return self._select_snapshots(selection or StorageFilter())
-
-    def _select_offers(
-        self,
-        selection: StorageFilter,
-        *,
-        snapshot_id: str | None = None,
-        revision: int | None = None,
-    ) -> tuple[str, str, list]:
-        cte, params = self._visible(selection, snapshot_id=snapshot_id, revision=revision)
-        where = ""
-        if selection.instrument_id is not None:
-            where = "WHERE o.instrument_id = ?"
-            params.append(selection.instrument_id)
-        source = f"""
-            FROM market_offer_observations o JOIN visible s USING ({_KEY})
-            {_DELIVERY_JOIN} {where}
-        """
-        return cte, source, params
+            now = self._now()
+            return select_snapshots(self._db, now, selection or StorageFilter())
 
     def read_observations(
         self,
@@ -929,46 +822,13 @@ class DuckDBStorage:
         if limit is not None and (type(limit) is not int or limit < 1):
             raise ValueError("INVALID_OFFER_READ_LIMIT")
         with self._lock:
-            cte, source, params = self._select_offers(
-                selection or StorageFilter(), snapshot_id=snapshot_id, revision=revision
-            )
-            rows = self._db.execute(
-                f"""
-                {cte}
-                SELECT s.source_id, s.source_market_mapping_id, s.market_segment_id,
-                       s.snapshot_id, s.revision, CAST(s.observed_at AS VARCHAR),
-                       CAST(r.received_at AS VARCHAR),
-                       json_extract_string(r.provenance_json, '$.provenance_id'),
-                       {_OBSERVATION_SELECTION}
-                {source}
-                ORDER BY s.observed_at, s.source_id, s.market_key, s.snapshot_id,
-                         o.source_instrument_mapping_id
-            """,
-                params,
-            ).fetchall()
-            return tuple(
-                MarketOfferSnapshot(
-                    source_id=source_id,
-                    source_market_mapping_id=mapping,
-                    market_segment_id=segment,
-                    snapshot_id=snapshot,
-                    snapshot_revision=revision,
-                    observed_at=observed,
-                    received_at=received,
-                    provenance_id=provenance,
-                    **dict(zip(OBSERVATION_COLUMNS, fields, strict=True)),
-                )
-                for (
-                    source_id,
-                    mapping,
-                    segment,
-                    snapshot,
-                    revision,
-                    observed,
-                    received,
-                    provenance,
-                    *fields,
-                ) in rows
+            now = self._now()
+            return read_offers(
+                self._db,
+                now,
+                selection or StorageFilter(),
+                snapshot_id=snapshot_id,
+                revision=revision,
             )
 
     def save_bars(
@@ -1514,7 +1374,7 @@ class DuckDBStorage:
     ) -> int:
         with self._lock:
             now = self._now()
-            cte, source, params = self._select_offers(selection or StorageFilter())
+            cte, source, params = select_offers(self._now(), selection or StorageFilter())
             count_row = self._db.execute(f"{cte} SELECT count(*) {source}", params).fetchone()
             assert count_row is not None
             count = count_row[0]
@@ -1530,7 +1390,7 @@ class DuckDBStorage:
                     SELECT s.*, p.policy_json, r.received_at,
                            CAST(json_extract_string(r.provenance_json, '$.retention_started_at')
                                AS TIMESTAMPTZ) AS started_at
-                    FROM selected s JOIN source_responses r USING ({_KEY})
+                    FROM selected s JOIN source_responses r USING ({SNAPSHOT_KEY})
                     JOIN data_usage_policies p
                       ON p.source_id = r.source_id AND p.policy_id = r.policy_id
                     WHERE r.status <> 'NO_UPDATE'
@@ -1564,8 +1424,9 @@ class DuckDBStorage:
                 authorization_expiry = earliest(authorization_expiry, deadline)
             query = f"""
                 {selected}, policy_sets AS (
-                    SELECT {_KEY}, to_json(list(DISTINCT policy_json)) AS applicable_policies
-                    FROM applied GROUP BY {_KEY}
+                    SELECT {SNAPSHOT_KEY},
+                           to_json(list(DISTINCT policy_json)) AS applicable_policies
+                    FROM applied GROUP BY {SNAPSHOT_KEY}
                 )
                 SELECT s.source_id, s.source_market_mapping_id, s.market_segment_id,
                        s.snapshot_id, s.revision, s.observed_at, s.published_at, r.received_at,
@@ -1577,7 +1438,7 @@ class DuckDBStorage:
                        (SELECT q.applicable_policies FROM policy_sets q
                         WHERE q.source_id = s.source_id AND q.market_key = s.market_key
                           AND q.snapshot_id = s.snapshot_id AND q.revision = s.revision)
-                       AS applicable_policies, s.market_json, {_OBSERVATION_SELECTION}
+                       AS applicable_policies, s.market_json, {OFFER_COLUMNS}
                 {source}
             """
             dependencies = f"""

@@ -3,7 +3,6 @@
 import logging
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from json import dumps
@@ -16,15 +15,13 @@ from uuid import uuid4
 from pydantic import TypeAdapter
 
 from quantcore.collector.errors import ErrorCategory
-from quantcore.core.execution import ExecutionHooks, bounded_deadline, execution_scope
+from quantcore.core.execution import bounded_deadline
 from quantcore.core.models import Instant
 from quantcore.observability.logging import event
 from quantcore.observability.models import Heartbeat, OperationalSettings, SupervisorPhase
-from quantcore.scheduler.limits import ExecutionStopped, RequestLimiter
+from quantcore.scheduler.limits import RequestLimiter
 from quantcore.scheduler.models import (
-    JobCode,
     JobDefinition,
-    JobOutcome,
     JobReport,
     JobState,
     JobStatus,
@@ -35,7 +32,8 @@ from quantcore.scheduler.models import (
     SchedulerSettings,
 )
 from quantcore.scheduler.state import StateStore
-from quantcore.storage.base import StorageError, StoragePolicyError
+from quantcore.scheduler.worker import Completion, JobExecutor, execute_job, validate_executors
+from quantcore.scheduler.worker import JobInvocation as JobInvocation
 
 _INSTANT = TypeAdapter(Instant)
 _LOG = logging.getLogger(__name__)
@@ -49,42 +47,6 @@ _SUSPEND = frozenset(
         ErrorCategory.UNSUPPORTED_OPERATION,
     )
 )
-
-
-@dataclass(frozen=True)
-class JobInvocation:
-    job_id: str
-    run_id: str
-    scheduled_at: datetime
-    attempt: int
-
-
-@dataclass(frozen=True)
-class JobExecutor:
-    execute: Callable[[JobInvocation], JobOutcome]
-    update_frequency: timedelta | None = None
-
-
-def validate_executors(settings: SchedulerSettings, executors: dict[str, JobExecutor]) -> None:
-    for job in settings.jobs:
-        if not job.enabled:
-            continue
-        executor = executors.get(job.job_id)
-        if executor is None or (
-            executor.update_frequency is not None
-            and job.schedule is not None
-            and job.schedule.interval < executor.update_frequency
-        ):
-            raise ValueError("JOB_EXECUTOR_OR_POLL_INTERVAL")
-
-
-@dataclass(frozen=True)
-class _Completion:
-    outcome: JobOutcome
-    duration: float
-    requests: int
-    started_at: datetime
-    finished_at: datetime
 
 
 class Scheduler:
@@ -111,7 +73,7 @@ class Scheduler:
         self._jitter = jitter
         self._pause = pause
         self._stopping = Event()
-        self._futures: dict[str, Future[_Completion]] = {}
+        self._futures: dict[str, Future[Completion]] = {}
         self._jobs = {job.job_id: job for job in settings.jobs if job.enabled}
         self._states: dict[str, JobState] = {}
         self._retry_deadlines: dict[str, float] = {}
@@ -303,73 +265,7 @@ class Scheduler:
             ),
         )
 
-    def _execute(self, job: JobDefinition, work: ScheduledWork) -> _Completion:
-        started_at = self._now()
-        began = self._steady()
-        deadline = began + job.timeout_seconds
-        requests = 0
-
-        def checkpoint() -> None:
-            if self._stopping.is_set():
-                raise ExecutionStopped(JobCode.INTERRUPTED)
-            if self._steady() >= deadline:
-                raise ExecutionStopped(JobCode.TIMEOUT)
-
-        def request(endpoint: str) -> float:
-            nonlocal requests
-            checkpoint()
-            if job.provider is None or job.request_limit is None or requests >= job.request_limit:
-                raise ExecutionStopped(JobCode.REQUEST_BUDGET)
-            while delay := self._limiter.acquire(job.provider, endpoint):
-                remaining = deadline - self._steady()
-                if remaining <= 0:
-                    raise ExecutionStopped(JobCode.TIMEOUT)
-                self._pause(self._stopping, min(delay, remaining))
-                checkpoint()
-            requests += 1
-            checkpoint()
-            return deadline - self._steady()
-
-        try:
-            with execution_scope(ExecutionHooks(checkpoint, request)):
-                checkpoint()
-                outcome = self._executors[job.job_id].execute(
-                    JobInvocation(job.job_id, work.run_id, work.scheduled_at, work.attempt)
-                )
-                if self._steady() >= deadline:
-                    outcome = outcome.model_copy(
-                        update={
-                            "status": JobStatus.TIMED_OUT,
-                            "code": JobCode.TIMEOUT,
-                            "retryable": True,
-                        }
-                    )
-        except ExecutionStopped as error:
-            status = {
-                JobCode.TIMEOUT: JobStatus.TIMED_OUT,
-                JobCode.INTERRUPTED: JobStatus.INTERRUPTED,
-                JobCode.REQUEST_BUDGET: JobStatus.PARTIAL,
-            }[error.code]
-            outcome = JobOutcome(
-                status=status,
-                code=error.code,
-                retryable=status == JobStatus.TIMED_OUT,
-            )
-        except StoragePolicyError:
-            outcome = JobOutcome(status=JobStatus.POLICY_BLOCKED, code=ErrorCategory.POLICY)
-        except StorageError:
-            outcome = JobOutcome(status=JobStatus.FAILED, code=ErrorCategory.STORAGE)
-        except Exception:
-            outcome = JobOutcome(status=JobStatus.FAILED, code=JobCode.EXECUTOR_ERROR)
-        return _Completion(
-            outcome,
-            max(0.0, self._steady() - began),
-            requests,
-            started_at,
-            max(started_at, self._now()),
-        )
-
-    def _finish(self, job: JobDefinition, completion: _Completion) -> JobReport:
+    def _finish(self, job: JobDefinition, completion: Completion) -> JobReport:
         job_id = job.job_id
         state = self._states[job_id]
         work = state.active
@@ -496,7 +392,17 @@ class Scheduler:
             ),
         )
         pool = self._retention if isinstance(job.execution, RetentionJob) else self._network
-        self._futures[job.job_id] = pool.submit(self._execute, job, work)
+        self._futures[job.job_id] = pool.submit(
+            execute_job,
+            job,
+            work,
+            self._executors,
+            self._limiter,
+            self._stopping,
+            self._now,
+            self._steady,
+            self._pause,
+        )
 
     def tick(self) -> tuple[JobReport, ...]:
         reports = list(self._harvest())
@@ -604,7 +510,7 @@ class Scheduler:
         lock = Lock()
         futures = set(self._futures.values())
 
-        def finished(future: Future[_Completion]) -> None:
+        def finished(future: Future[Completion]) -> None:
             with lock:
                 futures.remove(future)
                 last = not futures

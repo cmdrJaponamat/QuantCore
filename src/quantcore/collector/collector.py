@@ -26,15 +26,18 @@ from quantcore.collector.models import (
     CollectionStatus,
     RawStatus,
 )
+from quantcore.collector.responses import (
+    duplicate_rows,
+    fetch_response,
+    page_coverage,
+    validate_response,
+)
 from quantcore.config import DEFAULT_COLLECTOR_HISTORY_SIZE
 from quantcore.core.enums import (
     MarketDataType,
-    ObservationState,
     Operation,
-    PeriodStatus,
     QualitySeverity,
     SnapshotStatus,
-    SourceType,
 )
 from quantcore.core.errors import (
     AdapterError,
@@ -47,7 +50,7 @@ from quantcore.core.errors import (
     SourceUnavailableError,
     UnsupportedOperationError,
 )
-from quantcore.core.execution import before_request, checkpoint
+from quantcore.core.execution import checkpoint
 from quantcore.core.models import Instant, MarketSnapshot, SnapshotIdentity
 from quantcore.observability.logging import event
 from quantcore.quality.engine import QualityEngine
@@ -215,30 +218,11 @@ class Collector:
                 request.mode == CollectionMode.PERSIST and not callable(save_method)
             ):
                 raise ConfigurationError(source_id=source.source_id, operation=operation)
-            capabilities = self._adapter.get_capabilities()
-            if isinstance(market_request, MarketBarRequest):
-                if market_request.timeframe not in capabilities.bar_resolutions:
-                    raise UnsupportedOperationError(source_id=source.source_id, operation=operation)
-                if not self._adapter.guards_transport_requests:
-                    before_request(operation.value)
-                fetched = self._adapter.fetch_bars(market_request)
-            elif isinstance(market_request, HistoryRequest):
-                if (
-                    market_request.resolution not in capabilities.history_resolutions
-                    or data_type not in capabilities.data_types
-                ):
-                    raise UnsupportedOperationError(source_id=source.source_id, operation=operation)
-                if not self._adapter.guards_transport_requests:
-                    before_request(operation.value)
-                fetched = self._adapter.fetch_history(market_request)
-            else:
-                if not capabilities.supports_snapshot:
-                    raise UnsupportedOperationError(source_id=source.source_id, operation=operation)
-                if not self._adapter.guards_transport_requests:
-                    before_request(operation.value)
-                fetched = self._adapter.fetch_snapshot(market_request)
+            fetched = fetch_response(
+                self._adapter, market_request, source.source_id, operation, data_type
+            )
             checkpoint()
-            result = _validate_result(fetched, market_request, source.source_type)
+            result = validate_response(fetched, market_request, source.source_type)
             self._quality.assess(
                 assessment,
                 result,
@@ -351,7 +335,7 @@ class Collector:
             error_category = ErrorCategory.VALIDATION
             safe_message = "Ответ не прошёл проверку контракта сбора."
             if assessment.report.decision != QualityDecision.REJECTED:
-                duplicates = _duplicate_rows(fetched)
+                duplicates = duplicate_rows(fetched)
                 assessment.finding(
                     QualityRule.STRUCTURE,
                     QualityDimension.STRUCTURE,
@@ -418,31 +402,7 @@ class Collector:
             result.status != SnapshotStatus.NO_UPDATE or result.response.records_received == 0
         ):
             validated = len(result.observations)
-        covered = ()
-        provisional = ()
-        cursor = None
-        if status in (CollectionStatus.SUCCESS, CollectionStatus.PARTIAL, CollectionStatus.EMPTY):
-            if isinstance(result, HistoryResult):
-                observed = tuple(
-                    row
-                    for row in result.observations
-                    if row.observation_state != ObservationState.MISSING
-                )
-                covered = tuple(row.period_start for row in observed)
-                provisional = tuple(
-                    row.period_start for row in observed if row.period_status == PeriodStatus.OPEN
-                )
-                cursor = result.next_cursor
-            elif (
-                isinstance(result, MarketBarResult)
-                and isinstance(market_request, MarketBarRequest)
-                and market_request.start is not None
-            ):
-                covered = tuple(bar.open_time for bar in result.observations)
-                provisional = tuple(
-                    bar.open_time for bar in result.observations if not bar.is_closed
-                )
-                cursor = result.next_cursor
+        covered, provisional, cursor = page_coverage(result, market_request, status)
         run = CollectionRun(
             run_id=run_id,
             source_id=market.source_id,
@@ -571,70 +531,3 @@ class Collector:
             raise StoragePolicyError(
                 "Постоянному хранению с TTL требуется автоматическое удаление."
             )
-
-
-def _validate_result(
-    result: SnapshotResult | MarketBarResult | HistoryResult,
-    request: SnapshotRequest | MarketBarRequest | HistoryRequest,
-    source_type: SourceType,
-) -> SnapshotResult | MarketBarResult | HistoryResult:
-    if isinstance(request, MarketBarRequest):
-        if not isinstance(result, MarketBarResult):
-            raise CollectionValidationError()
-        result = MarketBarResult.model_validate(dict(result))
-        if (
-            result.symbol != request.symbol
-            or result.timeframe != request.timeframe
-            or len(result.observations) > request.limit
-            or any(
-                (request.start is not None and bar.open_time < request.start)
-                or (request.end is not None and bar.open_time >= request.end)
-                for bar in result.observations
-            )
-        ):
-            raise CollectionValidationError()
-    elif isinstance(request, HistoryRequest):
-        if not isinstance(result, HistoryResult):
-            raise CollectionValidationError()
-        result = HistoryResult.model_validate(dict(result))
-        if result.request != request:
-            raise CollectionValidationError()
-    else:
-        if not isinstance(result, SnapshotResult):
-            raise CollectionValidationError()
-        result = SnapshotResult.model_validate(dict(result))
-        if (
-            result.status == SnapshotStatus.NO_UPDATE
-            and result.previous_snapshot != request.known_snapshot
-        ):
-            raise CollectionValidationError()
-
-    if (
-        result.market != request.market
-        or result.source_type != source_type
-        or result.provenance.run_id != request.run_id
-        or result.response.bronze_archive_id is not None
-    ):
-        raise CollectionValidationError()
-    if result.status != SnapshotStatus.NO_UPDATE:
-        validated = len(result.observations)
-        received = result.response.records_received
-        rejected = result.response.records_rejected
-        if received is not None and (
-            (validated > received) or (rejected is not None and validated + rejected != received)
-        ):
-            raise CollectionValidationError()
-    return result
-
-
-def _duplicate_rows(result: object) -> int:
-    if isinstance(result, SnapshotResult):
-        keys = [row.source_instrument_mapping_id for row in result.observations]
-    elif isinstance(result, MarketBarResult):
-        # The result contract is one series within an adapter delivery.
-        keys = [(row.open_time, row.series_dimensions) for row in result.observations]
-    elif isinstance(result, HistoryResult):
-        keys = [row.period_start for row in result.observations]
-    else:
-        return 0
-    return len(keys) - len(set(keys))

@@ -24,8 +24,9 @@ from quantcore.client.models import (
     OutboxEntry,
     OutboxState,
 )
+from quantcore.client.sqlite_cache import apply_page, committed_personal, read_cursor, save_personal
 from quantcore.personal.models import Record, WriteReceipt
-from quantcore.personal.sync_contract import SYNC_RESOURCES, BatchReceipt, SyncPage
+from quantcore.personal.sync_contract import BatchReceipt, SyncPage
 
 _APPLICATION_ID = 0x5143434C
 _MIGRATIONS = (
@@ -313,7 +314,7 @@ class LocalStore:
             )
             db.execute("DELETE FROM outbox WHERE mutation_id=?", (key,))
             if cache:
-                LocalStore._save_personal(
+                save_personal(
                     db,
                     entry.resource,
                     LocalPersonal[entry.resource.model](
@@ -332,35 +333,6 @@ class LocalStore:
                 (str(key), OutboxState.PENDING),
             )
 
-    @staticmethod
-    def _save_personal(db: sqlite3.Connection, resource: Resource, observation: LocalPersonal):
-        tombstone = db.execute(
-            "SELECT revision FROM sync_tombstones WHERE resource=? AND entity_id=?",
-            (resource.value, str(observation.value.id)),
-        ).fetchone()
-        if tombstone is not None and (observation.revision or 0) <= tombstone["revision"]:
-            return
-        previous = db.execute(
-            "SELECT payload FROM personal WHERE resource=? AND entity_id=?",
-            (resource.value, str(observation.value.id)),
-        ).fetchone()
-        if previous is not None:
-            current = LocalPersonal[resource.model].model_validate_json(previous[0])
-            if (current.revision or 0) > (observation.revision or 0) or (
-                current.revision == observation.revision
-                and current.server_updated_at is not None
-                and observation.server_updated_at is None
-            ):
-                return
-        db.execute(
-            "INSERT OR REPLACE INTO personal VALUES(?, ?, ?)",
-            (
-                resource.value,
-                str(observation.value.id),
-                observation.model_dump_json(),
-            ),
-        )
-
     def cache_personal(
         self, binding: LocalBinding, resource: Resource, record: Record, fetched_at: datetime
     ) -> None:
@@ -371,7 +343,7 @@ class LocalStore:
             server_updated_at=record.updated_at,
         )
         with self._transaction(binding) as db:
-            self._save_personal(db, resource, observation)
+            save_personal(db, resource, observation)
 
     def personal(
         self, binding: LocalBinding, resource: Resource, entity_id: UUID
@@ -390,26 +362,13 @@ class LocalStore:
                     cached_at=entry.created_at,
                     outbox_state=entry.state,
                 )
-            row = db.execute(
-                "SELECT payload FROM personal WHERE resource=? AND entity_id=?",
-                keys,
-            ).fetchone()
-            return LocalPersonal[resource.model].model_validate_json(row[0]) if row else None
+            return committed_personal(db, resource, entity_id)
 
     def evict_personal(self, binding: LocalBinding, resource: Resource, key: UUID) -> None:
         with self._transaction(binding) as db:
             db.execute(
                 "DELETE FROM personal WHERE resource=? AND entity_id=?", (resource.value, str(key))
             )
-
-    def _committed(
-        self, db: sqlite3.Connection, resource: Resource, key: UUID
-    ) -> LocalPersonal | None:
-        row = db.execute(
-            "SELECT payload FROM personal WHERE resource=? AND entity_id=?",
-            (resource.value, str(key)),
-        ).fetchone()
-        return LocalPersonal[resource.model].model_validate_json(row[0]) if row else None
 
     def admit_import(
         self, binding: LocalBinding, scope: UUID, fingerprint: str, now: datetime
@@ -434,7 +393,7 @@ class LocalStore:
             ).fetchall()
             for row in rows:
                 entry = self._outbox_entry(row)
-                current = self._committed(db, entry.resource, entry.mutation.value.id)
+                current = committed_personal(db, entry.resource, entry.mutation.value.id)
                 if current is not None and current.value == entry.mutation.value:
                     db.execute("DELETE FROM outbox WHERE mutation_id=?", (row["mutation_id"],))
                     continue
@@ -506,7 +465,7 @@ class LocalStore:
                 db.execute("DELETE FROM outbox WHERE mutation_id=?", (str(key),))
                 return
             entry = self._outbox_entry(row)
-            current = self._committed(db, entry.resource, entry.mutation.value.id)
+            current = committed_personal(db, entry.resource, entry.mutation.value.id)
             if (
                 entry.state != OutboxState.CONFLICT
                 or current is None
@@ -538,54 +497,15 @@ class LocalStore:
                         (state, str(result.mutation_id)),
                     )
 
-    @staticmethod
-    def _cursor(db: sqlite3.Connection) -> UUID | None:
-        row = db.execute("SELECT cursor FROM sync_state WHERE id=1").fetchone()
-        return UUID(row[0]) if row else None
-
     def sync_cursor(self, binding: LocalBinding) -> UUID | None:
         with self._transaction(binding) as db:
-            return self._cursor(db)
+            return read_cursor(db)
 
     def apply_sync_page(
         self, binding: LocalBinding, expected_cursor: UUID | None, page: SyncPage, now: datetime
     ) -> None:
         with self._transaction(binding) as db:
-            if self._cursor(db) != expected_cursor:
-                raise ClientError(ClientCode.CONFLICT)
-            if page.mode == "BOOTSTRAP":
-                db.executemany(
-                    "DELETE FROM personal WHERE resource=?",
-                    [(resource.value,) for resource in SYNC_RESOURCES],
-                )
-            for item in page.items:
-                if item.value is None:
-                    db.execute(
-                        """
-                        INSERT INTO sync_tombstones VALUES(?, ?, ?)
-                        ON CONFLICT(resource, entity_id) DO UPDATE
-                        SET revision=max(revision, excluded.revision)
-                        """,
-                        (item.resource.value, str(item.entity_id), item.revision),
-                    )
-                    cached = self._committed(db, item.resource, item.entity_id)
-                    if cached is not None and cached.revision <= item.revision:
-                        db.execute(
-                            "DELETE FROM personal WHERE resource=? AND entity_id=?",
-                            (item.resource.value, str(item.entity_id)),
-                        )
-                    continue
-                self._save_personal(
-                    db,
-                    item.resource,
-                    LocalPersonal[item.resource.model](
-                        value=item.value,
-                        revision=item.revision,
-                        server_updated_at=item.updated_at,
-                        cached_at=now,
-                    ),
-                )
-            db.execute("INSERT OR REPLACE INTO sync_state VALUES(1, ?)", (str(page.next_cursor),))
+            apply_page(db, expected_cursor, page, now)
 
     def market(self, binding: LocalBinding) -> MarketPage | None:
         with self._transaction(binding) as db:

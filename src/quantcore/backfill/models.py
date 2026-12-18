@@ -61,6 +61,10 @@ class TimeRange(DomainModel):
         return self
 
 
+def nonempty_range(start: Instant, end: Instant) -> TimeRange | None:
+    return TimeRange(start=start, end=end) if start < end else None
+
+
 class BackfillRequest(DomainModel):
     market: SourceMarketMapping
     instruments: tuple[Id | SourceInstrumentMapping, ...] = Field(min_length=1)

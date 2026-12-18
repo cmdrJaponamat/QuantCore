@@ -2,11 +2,7 @@
 
 from collections import Counter, OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from decimal import Decimal
-from hashlib import sha256
-from json import dumps
 from statistics import median
 
 from pydantic import ValidationError
@@ -14,35 +10,37 @@ from pydantic import ValidationError
 from quantcore.adapters.base import (
     HistoricalPriceObservation,
     HistoryLimits,
-    HistoryRequest,
-    HistoryResult,
-    MarketBarRequest,
     MarketBarResult,
-    SnapshotRequest,
     SnapshotResult,
 )
-from quantcore.core.bars import BAR_PERIODS, MarketBar
+from quantcore.core.bars import MarketBar
 from quantcore.core.enums import (
-    Completeness,
     MarketDataType,
     ObservationState,
     PeriodStatus,
     QualitySeverity,
 )
 from quantcore.core.models import DataSource, MarketOfferSnapshot
-from quantcore.quality.freshness import classify_freshness
+from quantcore.quality.assessment import (
+    Assessment,
+    MarketRequest,
+    MarketResult,
+    Observation,
+    Sample,
+    assessment_digest,
+    observation_time,
+)
+from quantcore.quality.coverage import assess_coverage, assess_freshness
 from quantcore.quality.models import (
     AssessmentMode,
-    Freshness,
     QualityCode,
     QualityDecision,
     QualityDimension,
-    QualityFinding,
     QualityReport,
     QualityRule,
     QualitySettings,
 )
-from quantcore.storage.base import SaveResult, StoragePolicyError, StoragePrecisionError
+from quantcore.storage.base import StoragePolicyError, StoragePrecisionError
 from quantcore.storage.policy import (
     ConditionEvidence,
     StoragePermission,
@@ -52,120 +50,10 @@ from quantcore.storage.policy import (
 )
 from quantcore.storage.schema import DECIMAL_COLUMNS, encode_decimal
 
-type MarketResult = SnapshotResult | HistoryResult | MarketBarResult
-type MarketRequest = SnapshotRequest | HistoryRequest | MarketBarRequest
-type Observation = MarketBar | MarketOfferSnapshot | HistoricalPriceObservation
-
 _ERROR = QualitySeverity.ERROR
 _WARNING = QualitySeverity.WARNING
 _INFO = QualitySeverity.INFO
 _PRICE_FIELDS = ("open", "high", "low", "close")
-_UTC_GRID = datetime.fromisoformat("1970-01-01T00:00:00+00:00")
-
-
-def _digest(*parts: object) -> str:
-    return sha256(
-        dumps(parts, default=str, sort_keys=True, ensure_ascii=False).encode()
-    ).hexdigest()
-
-
-@dataclass(frozen=True)
-class Sample:
-    series: tuple
-    observation_id: str
-    observed: datetime
-    available: datetime
-    value: Decimal
-    source: str
-    response: str
-    expiry: datetime | None
-    annotation_allowed: bool
-
-
-@dataclass
-class Assessment:
-    """Bounded details and uncapped counters; reference prices stay in memory only."""
-
-    report: QualityReport
-    limit: int
-    samples: list[Sample] = field(default_factory=list)
-    stream_stamp: tuple[tuple, datetime, datetime] | None = None
-    dependencies: set[tuple[str, str]] = field(default_factory=set)
-    annotation_allowed: bool = True
-    warnings: set[str] = field(default_factory=set)
-    by_severity: Counter = field(default_factory=Counter)
-    by_rule: Counter = field(default_factory=Counter)
-    details: list[QualityFinding] = field(default_factory=list)
-
-    def finding(
-        self,
-        rule: QualityRule,
-        dimension: QualityDimension,
-        code: QualityCode,
-        severity: QualitySeverity,
-        *,
-        row_id: str | None = None,
-        at: datetime | None = None,
-        revision: int | None = None,
-        count: int | None = None,
-    ) -> None:
-        self.by_severity[severity] += 1
-        self.by_rule[rule] += 1
-        if row_id is not None and severity == _WARNING:
-            self.warnings.add(row_id)
-        if len(self.details) < self.limit:
-            self.details.append(
-                QualityFinding(
-                    finding_id=_digest(self.report.assessment_id, rule, code, row_id, at),
-                    rule=rule,
-                    dimension=dimension,
-                    code=code,
-                    severity=severity,
-                    observation_id=row_id,
-                    observation_at=at,
-                    observation_revision=revision,
-                    count=count,
-                )
-            )
-
-    def finish(self, now: datetime) -> QualityReport:
-        self.report = self.report.model_copy(
-            update={
-                "finished_at": now,
-                "duration": now - self.report.started_at,
-                "findings": tuple(self.details),
-                "findings_by_severity": dict(self.by_severity),
-                "findings_by_rule": dict(self.by_rule),
-                "omitted_findings": self.by_severity.total() - len(self.details),
-            }
-        )
-        return self.report
-
-    def after_save(self, result: SaveResult) -> None:
-        for code, count in (
-            (QualityCode.DUPLICATE_DELIVERY, int(result.delivery_replayed)),
-            (QualityCode.DUPLICATE_RECORD, 0 if result.delivery_replayed else result.duplicates),
-            (QualityCode.VALID_REVISION, result.new_revisions),
-        ):
-            if count:
-                self.finding(
-                    QualityRule.DELIVERY, QualityDimension.DELIVERY, code, _INFO, count=count
-                )
-        self.report = self.report.model_copy(
-            update={
-                "duplicate_deliveries": int(result.delivery_replayed),
-                "duplicate_records": 0 if result.delivery_replayed else result.duplicates,
-                "valid_revisions": result.new_revisions,
-            }
-        )
-
-
-def _observation_time(row: Observation) -> datetime | None:
-    if isinstance(row, MarketBar):
-        return row.open_time
-    if isinstance(row, HistoricalPriceObservation):
-        return row.period_start
-    return row.observed_at
 
 
 def _identity(result: MarketResult, row: Observation) -> str:
@@ -180,10 +68,10 @@ def _identity(result: MarketResult, row: Observation) -> str:
         )
     else:
         series = (row.snapshot_id, row.source_instrument_mapping_id, row.currency)
-    return _digest(
+    return assessment_digest(
         result.market.source_id,
         result.market.source_market_mapping_id,
-        _observation_time(row),
+        observation_time(row),
         series,
     )
 
@@ -216,7 +104,7 @@ class QualityEngine:
         profile = self.settings.model_dump(mode="json")
         for key in ("enabled_rules", "observation_types", "required_instruments"):
             profile[key] = sorted(profile[key])
-        self.fingerprint = _digest(profile)
+        self.fingerprint = assessment_digest(profile)
         self._history: OrderedDict[tuple, dict[datetime, Sample]] = OrderedDict()
         self._latest_stream: OrderedDict[tuple, tuple[datetime, datetime]] = OrderedDict()
 
@@ -232,7 +120,7 @@ class QualityEngine:
     ) -> Assessment:
         return Assessment(
             QualityReport(
-                assessment_id=_digest(run_id, source, started, self.fingerprint, mode),
+                assessment_id=assessment_digest(run_id, source, started, self.fingerprint, mode),
                 source_id=source,
                 market_segment_id=segment,
                 data_type=data_type,
@@ -270,7 +158,7 @@ class QualityEngine:
         assessment.report = assessment.report.model_copy(
             update={
                 "as_of": cutoff,
-                "assessment_id": _digest(
+                "assessment_id": assessment_digest(
                     assessment.report.assessment_id, result.response.response_id
                 ),
             }
@@ -288,7 +176,7 @@ class QualityEngine:
                 checked = type(row).model_validate(dict(row))
                 row_id = _identity(result, checked)
                 _check_precision(checked)
-                observed = _observation_time(checked)
+                observed = observation_time(checked)
                 if row_id in seen:
                     assessment.finding(
                         QualityRule.STRUCTURE,
@@ -387,9 +275,11 @@ class QualityEngine:
         if QualityRule.CONSISTENCY in enabled:
             self._consistency(assessment, valid_rows)
         if QualityRule.COVERAGE in enabled:
-            self._coverage(assessment, result, request, valid_rows, now, history_limits)
+            assess_coverage(
+                self.settings, assessment, result, request, valid_rows, now, history_limits
+            )
         if QualityRule.FRESHNESS in enabled:
-            self._freshness(assessment, result, request, source, now)
+            assess_freshness(self.settings, assessment, result, request, source, now)
         if QualityRule.MOVEMENT in enabled:
             self._movement(assessment, result, valid_rows, now, evidence, cutoff, retained_inputs)
         warnings = len(assessment.warnings)
@@ -410,7 +300,7 @@ class QualityEngine:
     def assess_stored_bar(self, bar: MarketBar, now: datetime) -> QualityReport:
         """Assess an already received bar, including legacy rows with unknown semantics."""
         assessment = self.begin(
-            _digest(bar.provenance.response_id, bar.open_time, bar.revision),
+            assessment_digest(bar.provenance.response_id, bar.open_time, bar.revision),
             bar.source_id,
             bar.market_segment_id,
             MarketDataType.MARKET_BAR,
@@ -430,7 +320,9 @@ class QualityEngine:
                 }
             )
             return assessment.finish(now)
-        key = _digest(bar.source_id, bar.instrument_id, bar.open_time, bar.series_dimensions)
+        key = assessment_digest(
+            bar.source_id, bar.instrument_id, bar.open_time, bar.series_dimensions
+        )
         code = None
         try:
             MarketBar.model_validate(dict(bar))
@@ -501,7 +393,7 @@ class QualityEngine:
             elif isinstance(row, HistoricalPriceObservation):
                 stream += (row.instrument.source_instrument_mapping_id, row.resolution)
             latest_at = max(
-                (observed for _, item in rows if (observed := _observation_time(item)) is not None),
+                (observed for _, item in rows if (observed := observation_time(item)) is not None),
                 default=None,
             )
         else:
@@ -538,195 +430,6 @@ class QualityEngine:
                     at=row.observed_at,
                     revision=_revision(row),
                 )
-
-    def _closed(self, at: datetime) -> bool:
-        return any(window.start <= at < window.end for window in self.settings.closed_sessions)
-
-    def _coverage(
-        self,
-        assessment: Assessment,
-        result: MarketResult,
-        request: MarketRequest,
-        rows: list[tuple[str, Observation]],
-        now: datetime,
-        limits: HistoryLimits | None,
-    ) -> None:
-        if isinstance(result, HistoryResult):
-            completeness = result.completeness
-        elif isinstance(result, SnapshotResult):
-            completeness = result.snapshot.completeness if result.snapshot else Completeness.UNKNOWN
-        else:
-            states = {row.completeness for _, row in rows}
-            completeness = (
-                Completeness.PARTIAL
-                if Completeness.PARTIAL in states
-                else Completeness.COMPLETE
-                if states == {Completeness.COMPLETE}
-                else Completeness.UNKNOWN
-            )
-        if completeness == Completeness.PARTIAL:
-            assessment.finding(
-                QualityRule.COVERAGE,
-                QualityDimension.COVERAGE,
-                QualityCode.PARTIAL_COVERAGE,
-                _WARNING,
-            )
-        elif completeness == Completeness.UNKNOWN:
-            assessment.finding(
-                QualityRule.COVERAGE, QualityDimension.COVERAGE, QualityCode.UNKNOWN_COVERAGE, _INFO
-            )
-        missing_rows = sum(
-            isinstance(row, (MarketOfferSnapshot, HistoricalPriceObservation))
-            and row.observation_state == ObservationState.MISSING
-            for _, row in rows
-        )
-        if missing_rows:
-            assessment.finding(
-                QualityRule.COVERAGE,
-                QualityDimension.COVERAGE,
-                QualityCode.MISSING_OBSERVATION,
-                _INFO,
-                count=missing_rows,
-            )
-        if (
-            isinstance(result, SnapshotResult)
-            and result.snapshot
-            and self.settings.required_instruments
-        ):
-            present = {row.instrument_id for _, row in rows if isinstance(row, MarketOfferSnapshot)}
-            absent = len(self.settings.required_instruments - present)
-            if absent:
-                assessment.finding(
-                    QualityRule.COVERAGE,
-                    QualityDimension.COVERAGE,
-                    QualityCode.MISSING_REQUIRED_INSTRUMENT,
-                    _WARNING,
-                    count=absent,
-                )
-        missing = expected = outside = None
-        if isinstance(request, HistoryRequest):
-            bounds = (request.period_start, request.period_end, BAR_PERIODS[request.resolution])
-        elif isinstance(request, MarketBarRequest) and request.start and request.end:
-            bounds = (request.start, request.end, BAR_PERIODS[request.timeframe])
-        else:
-            bounds = None
-        if bounds and request.cursor is None and not result.next_cursor:
-            start, end, step = bounds
-            count = (end - start) // step
-            if count <= self.settings.max_expected_slots:
-                present = {
-                    _observation_time(row)
-                    for _, row in rows
-                    if not isinstance(row, HistoricalPriceObservation)
-                    or row.observation_state != ObservationState.MISSING
-                }
-                empty = [start + step * i for i in range(count) if start + step * i not in present]
-                current_slot = now - (now - _UTC_GRID) % step
-                first_slot = (
-                    current_slot - (limits.recent_intervals - 1) * step
-                    if limits and limits.recent_intervals is not None
-                    else start
-                )
-                outside = sum(at < first_slot or at > current_slot for at in empty)
-                in_window = [at for at in empty if first_slot <= at <= current_slot]
-                expected = sum(
-                    self._closed(at)
-                    or (limits is not None and at.weekday() in limits.closed_weekdays)
-                    for at in in_window
-                )
-                missing = len(in_window) - expected
-                if outside:
-                    assessment.finding(
-                        QualityRule.COVERAGE,
-                        QualityDimension.COVERAGE,
-                        QualityCode.OUTSIDE_SOURCE_WINDOW,
-                        _INFO,
-                        count=outside,
-                    )
-                if missing:
-                    assessment.finding(
-                        QualityRule.COVERAGE,
-                        QualityDimension.COVERAGE,
-                        QualityCode.MISSING_INTERVAL,
-                        _WARNING,
-                        count=missing,
-                    )
-                if expected:
-                    assessment.finding(
-                        QualityRule.COVERAGE,
-                        QualityDimension.COVERAGE,
-                        QualityCode.EXPECTED_GAP,
-                        _INFO,
-                        count=expected,
-                    )
-            else:
-                assessment.finding(
-                    QualityRule.COVERAGE, QualityDimension.COVERAGE, QualityCode.DETAIL_LIMIT, _INFO
-                )
-        assessment.report = assessment.report.model_copy(
-            update={
-                "completeness": completeness,
-                "missing_intervals": missing,
-                "expected_gaps": expected,
-                "outside_source_intervals": outside,
-            }
-        )
-
-    def _freshness(
-        self,
-        assessment: Assessment,
-        result: MarketResult,
-        request: MarketRequest,
-        source: DataSource,
-        now: datetime,
-    ) -> None:
-        if isinstance(result, SnapshotResult):
-            snapshot = result.snapshot
-            observed = snapshot.observed_at if snapshot else None
-            published = snapshot.published_at if snapshot else None
-        elif isinstance(request, MarketBarRequest) and request.start is None:
-            bars = result.observations
-            observed = max((min(row.close_time, row.received_at) for row in bars), default=None)
-            published = None
-        else:
-            observed = published = None
-        state = classify_freshness(
-            self.settings, now=now, observed=observed, cadence=source.update_frequency
-        )
-        stale = None
-        if state != Freshness.UNKNOWN:
-            stale = (
-                (len(result.observations) if isinstance(result, SnapshotResult) else 1)
-                if state == Freshness.STALE
-                else 0
-            )
-            if state == Freshness.STALE:
-                assessment.finding(
-                    QualityRule.FRESHNESS, QualityDimension.FRESHNESS, QualityCode.STALE, _WARNING
-                )
-        if published is not None and observed is not None:
-            for delta, threshold, code in (
-                (
-                    published - observed,
-                    self.settings.max_publication_delay,
-                    QualityCode.PUBLICATION_DELAY,
-                ),
-                (
-                    result.response.received_at - published,
-                    self.settings.max_delivery_delay,
-                    QualityCode.DELIVERY_DELAY,
-                ),
-            ):
-                if threshold is not None and delta > threshold:
-                    assessment.finding(
-                        QualityRule.FRESHNESS, QualityDimension.FRESHNESS, code, _WARNING
-                    )
-        assessment.report = assessment.report.model_copy(
-            update={
-                "freshness": state,
-                "stale_observations": stale,
-            }
-        )
 
     def _movement(
         self,
@@ -773,8 +476,8 @@ class QualityEngine:
                         del history[date]
         scratch: dict[tuple, dict[datetime, Sample]] = {}
         insufficient = 0
-        for row_id, row in sorted(rows, key=lambda pair: _observation_time(pair[1]) or now):
-            observed = _observation_time(row)
+        for row_id, row in sorted(rows, key=lambda pair: observation_time(pair[1]) or now):
+            observed = observation_time(row)
             if observed is None or observed > cutoff or result.response.received_at > cutoff:
                 continue
             available = result.response.received_at
