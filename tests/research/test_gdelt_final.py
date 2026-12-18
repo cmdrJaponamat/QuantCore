@@ -6,8 +6,8 @@ import pytest
 
 @pytest.fixture
 def probe(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts"))
-    return import_module("final_gdelt_probe")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    return import_module("scripts.archive.final_gdelt_probe")
 
 
 def test_projection_has_no_document_or_text(probe):
@@ -45,7 +45,7 @@ def test_exact_join_and_collision(probe):
 
 
 def test_private_review_must_be_complete_and_unique(probe):
-    ratings = import_module("score_gdelt_probe").ratings
+    ratings = import_module("scripts.archive.score_gdelt_probe").ratings
     assert ratings("1u 3l", {1, 3}) == {1: "u", 3: "l"}
     for bad in ["1u", "1u 3l 3l", "1u 3?"]:
         with pytest.raises(ValueError):

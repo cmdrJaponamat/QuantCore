@@ -23,7 +23,7 @@ STAGING_LIMIT = 100 * 1024 * 1024
 
 def pilot(output: Path, *, offline: bool) -> dict:
     output = output.resolve()
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     if output == root or root in output.parents:
         raise ValueError("market_payload_must_stay_outside_git")
     output.mkdir(parents=True, exist_ok=True)

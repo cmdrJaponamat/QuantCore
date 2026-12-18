@@ -7,11 +7,11 @@ from hashlib import sha256
 from pathlib import Path
 
 import duckdb
-from process_event_archive import POLICIES, source_parts
 
 from quantcore.adapters.gdelt_pilot import ATTRIBUTION
 from quantcore.research.event_archive import checksum
 from quantcore.research.event_processor import check_policy
+from scripts.process_event_archive import POLICIES, source_parts
 
 FIRST = date(2010, 1, 1)
 DAYS = (date(2022, 11, 10) - FIRST).days

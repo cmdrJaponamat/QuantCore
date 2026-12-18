@@ -72,7 +72,7 @@ def source_pages(output: Path, *, offline: bool) -> tuple[tuple, ...]:
         received_at=now,
         now=now,
     )
-    project_root = Path(__file__).resolve().parents[1]
+    project_root = Path(__file__).resolve().parents[2]
     if output == project_root or project_root in output.parents:
         raise ValueError("source_files_must_stay_outside_git")
     output.mkdir(parents=True, exist_ok=True)

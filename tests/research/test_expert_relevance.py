@@ -51,8 +51,8 @@ def test_unknown_reference_does_not_create_false_positive():
 
 
 def test_temporal_quota_and_duplicate_key(monkeypatch):
-    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
-    sampler = import_module("sample_expert_events")
+    monkeypatch.syspath_prepend(str(ROOT))
+    sampler = import_module("scripts.archive.sample_expert_events")
     rows = list(sampler.schedule())
     assert len({day for _, day, _ in rows}) == 1000
     assert max(day for _, day, _ in rows) < date(2023, 1, 1)
@@ -72,8 +72,8 @@ def test_temporal_quota_and_duplicate_key(monkeypatch):
 
 
 def test_replay_prior_entity_graph_and_challenger(monkeypatch, tmp_path):
-    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
-    scoring = import_module("score_expert_events")
+    monkeypatch.syspath_prepend(str(ROOT))
+    scoring = import_module("scripts.archive.score_expert_events")
     mapper = EntityMapper(EntityCatalog.model_validate_json(scoring.CATALOG.read_bytes()))
     example = dict(
         country1="USA",
@@ -93,8 +93,8 @@ def test_replay_prior_entity_graph_and_challenger(monkeypatch, tmp_path):
 def test_projection_only_keeps_blinded_document_attributes(monkeypatch, tmp_path):
     import json
 
-    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
-    sampler = import_module("sample_expert_events")
+    monkeypatch.syspath_prepend(str(ROOT))
+    sampler = import_module("scripts.archive.sample_expert_events")
     f = tmp_path / "example.json"
     f.write_text(
         json.dumps(

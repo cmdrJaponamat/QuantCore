@@ -61,7 +61,7 @@ def dates_in_page(body: bytes, release: date) -> tuple[date, ...]:
 
 
 def run(output: Path, year: int) -> dict:
-    project_root = Path(__file__).resolve().parents[1]
+    project_root = Path(__file__).resolve().parents[2]
     if output == project_root or project_root in output.parents:
         raise ValueError("raw_files_must_stay_outside_git")
     output.mkdir(parents=True, exist_ok=True)

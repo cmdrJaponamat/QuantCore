@@ -9,7 +9,19 @@
 | Сбор и обработка | [adapters](src/quantcore/adapters/), [connectors](src/quantcore/connectors/), [collector](src/quantcore/collector/), [backfill](src/quantcore/backfill/), [quality](src/quantcore/quality/), [storage](src/quantcore/storage/) | [unit](tests/unit/), [integration](tests/integration/), [политика данных](docs/data/DATA_USAGE_POLICY.md) |
 | Запуск и диагностика | `quantcore`, [cli](src/quantcore/cli/), [scheduler](src/quantcore/scheduler/), [observability](src/quantcore/observability/), [развёртывание](deploy/), [скрипты](scripts/) | [README](README.md), [инструкции эксплуатации](docs/operations/) |
 | API, клиент и WoW | `quantcore-api`, [api](src/quantcore/api/), [personal](src/quantcore/personal/), [client](src/quantcore/client/), [аддон](addons/QuantCoreForever/) | [client](tests/client/), [contract](tests/contract/), [integration](tests/integration/), [архитектура API](docs/ARCHITECTURE.md#api-безопасность-и-синхронизация) |
-| Аналитика, события и ML | [research](src/quantcore/research/), [скрипты](scripts/) | [локальные правила](src/quantcore/research/AGENTS.md), [тесты](tests/research/), [протоколы и отчёты](docs/research/) |
+| Аналитика, события и ML | [библиотека](src/quantcore/research/), [исследовательские команды](scripts/research/) | [локальные правила](src/quantcore/research/AGENTS.md), [тесты](tests/research/), [протоколы и отчёты](docs/research/) |
+
+| Группа скриптов | Назначение |
+| --- | --- |
+| Operational · [scripts/](scripts/) | Сборщики, импорт, обработка архива и диагностика по прежним путям. Здесь же находятся совместимые точки входа для перенесённых действующих команд и локального сценария завершения импорта GDELT. |
+| Research · [scripts/research/](scripts/research/) | Построение наборов ECB, сравнение baseline, контроль признаков и проверка кандидата. |
+| Archive · [scripts/archive/](scripts/archive/) | Завершённые пилоты, исследования и прогоны обучения. Команды воспроизведения приведены в соответствующих отчётах. |
+| Shared · [scripts/shared/](scripts/shared/) | Проверяемое чтение предшествующего holdout снимка ECB для baseline и построителя наборов. |
+
+Команды из вложенных каталогов запускайте из корня через
+`python -m scripts.<группа>.<модуль>`. Исследовательские и служебные
+реализации используют общие компоненты. Архив использует их для
+воспроизведения прежних результатов.
 
 | Что нужно узнать | Авторитетный источник |
 | --- | --- |

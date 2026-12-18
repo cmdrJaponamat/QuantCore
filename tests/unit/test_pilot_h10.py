@@ -6,7 +6,7 @@ from runpy import run_path
 
 import pytest
 
-pilot = run_path(str(Path(__file__).resolve().parents[2] / "scripts/pilot_h10.py"))
+pilot = run_path(str(Path(__file__).resolve().parents[2] / "scripts/archive/pilot_h10.py"))
 LIMIT = pilot["LIMIT"]
 verify_document = pilot["verify_document"]
 

@@ -12,8 +12,8 @@ import pytest
 
 def test_reconciliation_separates_numeric_error_from_missing_rate(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
-    from scripts.acquire_h10_history import PAIRS
-    from scripts.reconcile_h10_ddp import COLUMNS, reconcile
+    from scripts.archive.acquire_h10_history import PAIRS
+    from scripts.archive.reconcile_h10_ddp import COLUMNS, reconcile
 
     release = date(2010, 11, 8)
     dates = tuple(date(2010, 11, 1) + timedelta(days=index) for index in range(5))

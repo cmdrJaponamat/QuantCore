@@ -197,7 +197,7 @@ def test_archive_keeps_colliding_monthly_ids_and_deduplicates_daily_versions(tmp
 
 def test_reaction_groups_and_novelty_use_only_prior_days(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT))
-    script = importlib.import_module("scripts.study_gdelt_ecb_association")
+    script = importlib.import_module("scripts.archive.study_gdelt_ecb_association")
     with closing(sqlite3.connect(tmp_path / "ingest.sqlite3")) as state, duckdb.connect() as db:
         initialize(state)
         for month, rows in (

@@ -176,7 +176,7 @@ TASK-001 BLOCKED. Запрет TTL-restricted PERSIST действует. Нов
 переноса или отмены.
 
 ```bash
-uv run --offline --locked --extra research python scripts/study_event_intelligence.py \
+uv run --offline --locked --extra research python -m scripts.archive.study_event_intelligence \
   --root ~/.local/share/quantcore/research/task032-3b2a38db \
   --archive ~/.local/share/quantcore/gdelt-event-archive-2010-2022 \
   --plan docs/research/EVENT-INTELLIGENCE-PLAN.json --through 2014

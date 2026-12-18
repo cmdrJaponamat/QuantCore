@@ -124,15 +124,15 @@ Recall на новой выборке не определён, поскольк�
 ```bash
 umask 077
 r=~/.local/share/quantcore/event-classification-audit
-uv run --offline --locked --extra research python scripts/pilot_gkg_audit.py \
+uv run --offline --locked --extra research python -m scripts.archive.pilot_gkg_audit \
   --plan docs/research/GKG-ENTITY-PLAN.json --output "$r/entity-window" --allow-network
-uv run --offline --locked --extra research python scripts/audit_entity_relevance.py \
+uv run --offline --locked --extra research python -m scripts.archive.audit_entity_relevance \
   --cohort "$r/entity-window/cohort.json" --catalog docs/research/EVENT-ENTITY-CATALOG.json \
   --reference-plan docs/research/GKG-ENTITY-PLAN.json --packet "$r/entity-review-640"
-uv run --offline --locked --extra research python scripts/pilot_gkg_audit.py \
+uv run --offline --locked --extra research python -m scripts.archive.pilot_gkg_audit \
   --output "$r/entity-window" --review-packet "$r/entity-review-640/blinded-review.json" \
   --review-slot 20220615181500 --allow-network
-uv run --offline --locked --extra research python scripts/audit_entity_relevance.py \
+uv run --offline --locked --extra research python -m scripts.archive.audit_entity_relevance \
   --cohort "$r/entity-review-640/predictions.json" --catalog docs/research/EVENT-ENTITY-CATALOG.json \
   --labels "$r/entity-review-640/independent-labels.json"
 ```

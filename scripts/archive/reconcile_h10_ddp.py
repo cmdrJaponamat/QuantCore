@@ -14,7 +14,7 @@ from pathlib import Path
 import httpx
 
 from quantcore.adapters.h10.parser import parse_release
-from scripts.acquire_h10_history import PAIRS
+from scripts.archive.acquire_h10_history import PAIRS
 
 COLUMNS = {
     "EUR/USD": "RXI$US_N.B.EU",

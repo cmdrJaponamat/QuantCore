@@ -160,7 +160,7 @@ Treasury проверен отдельно, без добавления в об�
 
 ```bash
 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-  uv run --offline --locked --extra research python scripts/train_ecb_experiment_ii.py \
+  uv run --offline --locked --extra research python -m scripts.archive.train_ecb_experiment_ii \
     --root /path/to/authorized-task032 --output /path/outside/git/new-run \
     --plan docs/research/ML-EXPERIMENT-II-PLAN.json
 ```

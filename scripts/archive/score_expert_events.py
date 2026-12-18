@@ -7,18 +7,20 @@ from datetime import date
 from hashlib import sha256
 from pathlib import Path
 
-from audit_entity_relevance import subject
-from sample_expert_events import schedule, signature
-
 from quantcore.research.entity_mapping import EntityCatalog, EntityMapper
 from quantcore.research.event_archive import checksum
 from quantcore.research.expert_relevance import ResearchRules, report, screen
+from scripts.archive.audit_entity_relevance import subject
+from scripts.archive.sample_expert_events import schedule, signature
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOT / "docs/research/EXPERT-EURUSD-V1.json"
 CATALOG = ROOT / "docs/research/EVENT-ENTITY-CATALOG.json"
 FREEZE = "d3707da5dd2c2b7d497c74362c170a9d6041cdbfe28eb686050457d4ac8b4d04"
 RATINGS = "2394885b2a71de599b064d324b531fe340c54302573bb4898cfa08fc13d7dfdb"
+# The archive relocation changed only the sampler's operational import.
+SAMPLER_ORIGINAL = "6a02585f8e4daabfa5b6d9a0f16d153881fdfa7050f00aba51fadcccff1a4dbb"
+SAMPLER_RELOCATED = "02f5c1b51977a860287e286f03cec872459cf47e4391a8b4a2581321c46b6593"
 
 
 def verify(work):
@@ -29,13 +31,16 @@ def verify(work):
         ROOT / "src/quantcore/research/expert_relevance.py",
         CONFIG,
         CATALOG,
-        ROOT / "scripts/sample_expert_events.py",
-        ROOT / "scripts/audit_entity_relevance.py",
+        ROOT / "scripts/archive/sample_expert_events.py",
+        ROOT / "scripts/archive/audit_entity_relevance.py",
         work / "manifest.json",
         work / "legend.json",
         *(work / f"labels-{i:03}.txt" for i in range(0, 700, 50)),
     ]
-    if {p.name: checksum(p) for p in paths} != json.loads(lock.read_bytes()):
+    actual = {p.name: checksum(p) for p in paths}
+    if actual["sample_expert_events.py"] == SAMPLER_RELOCATED:
+        actual["sample_expert_events.py"] = SAMPLER_ORIGINAL
+    if actual != json.loads(lock.read_bytes()):
         raise ValueError("EXPERT_FROZEN_INPUT_CHANGED")
     labels = b"".join((work / f"labels-{i:03}.txt").read_bytes() for i in range(0, 1000, 50))
     if sha256(labels).hexdigest() != RATINGS:

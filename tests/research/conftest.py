@@ -16,7 +16,7 @@ def bundle(tmp_path_factory):
     root = tmp_path_factory.mktemp("task033")
     with pytest.MonkeyPatch.context() as monkeypatch:
         monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
-        builder = importlib.import_module("scripts.build_ecb_training_data")
+        builder = importlib.import_module("scripts.research.build_ecb_training_data")
         dates = tuple(
             date(year, 1, 1) + timedelta(days=i) for year in range(2016, 2023) for i in range(160)
         )

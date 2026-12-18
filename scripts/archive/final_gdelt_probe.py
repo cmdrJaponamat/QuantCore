@@ -10,7 +10,8 @@ from tempfile import TemporaryDirectory
 
 import duckdb
 import httpx
-from pilot_gkg_audit import (
+
+from scripts.archive.pilot_gkg_audit import (
     AUDIT_POLICY,
     SUFFIXES,
     check_policy,
@@ -19,7 +20,7 @@ from pilot_gkg_audit import (
     rows,
     web_fingerprint,
 )
-from score_expert_events import checksum, review, verify
+from scripts.archive.score_expert_events import checksum, review, verify
 
 
 def index(path, days):

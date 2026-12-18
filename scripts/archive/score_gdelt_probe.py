@@ -5,7 +5,14 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from score_expert_events import CATALOG, EntityCatalog, EntityMapper, review, subject, verify
+from scripts.archive.score_expert_events import (
+    CATALOG,
+    EntityCatalog,
+    EntityMapper,
+    review,
+    subject,
+    verify,
+)
 
 
 def ratings(text, expected):

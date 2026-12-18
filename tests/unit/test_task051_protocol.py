@@ -13,7 +13,9 @@ from quantcore.research.models import PriceObservation, PriceSeries, SeriesSpec
 from quantcore.storage.base import StoragePolicyError
 from quantcore.storage.policy import StoragePermission, authorize
 
-protocol = run_path(str(Path(__file__).resolve().parents[2] / "scripts/research_task051.py"))
+protocol = run_path(
+    str(Path(__file__).resolve().parents[2] / "scripts/archive/research_task051.py")
+)
 decision_calendar = protocol["decision_calendar"]
 research_plan = protocol["research_plan"]
 verified_availability = protocol["verified_availability"]

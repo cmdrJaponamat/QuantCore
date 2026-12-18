@@ -176,7 +176,7 @@ train-маске h=1 и применены ко всем горизонтам. �
 ## Воспроизведение
 
 ```bash
-uv run --offline --locked --extra research python scripts/diagnose_ecb_lightgbm.py \
+uv run --offline --locked --extra research python -m scripts.archive.diagnose_ecb_lightgbm \
   --root /path/to/authorized-task032 --experiment /path/to/local-task036-repeat \
   --manifest-sha256 ff1cd61b4bf4d942b9dd88699dc68ed2103f6246957a1998c3f71e10afa7c490
 ```

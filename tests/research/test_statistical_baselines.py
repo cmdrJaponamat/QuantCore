@@ -84,7 +84,7 @@ def test_paired_uncertainty_uses_dates_and_is_reproducible():
 def test_reader_opens_only_hash_verified_preholdout_files(tmp_path, monkeypatch):
     # The CLI runner is executed as a module from the repository root.
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
-    runner = importlib.import_module("scripts.evaluate_ecb_baselines")
+    runner = importlib.import_module("scripts.shared.ecb_history")
     years = {}
     for year in range(2010, 2023):
         path = tmp_path / f"ecb-exr-{year}.csv"

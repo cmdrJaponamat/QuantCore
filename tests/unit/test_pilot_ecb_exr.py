@@ -9,7 +9,7 @@ import pytest
 
 def test_ecb_pilot_offline_idempotence_and_period_guard(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
-    from scripts.pilot_ecb_exr import CURRENCIES, pilot
+    from scripts.archive.pilot_ecb_exr import CURRENCIES, pilot
 
     raw = tmp_path / "ecb-exr-2019-q1.csv"
     with raw.open("w", newline="") as handle:

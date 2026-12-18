@@ -128,7 +128,7 @@ def test_review_sampling_never_crosses_event_or_document(tmp_path, monkeypatch):
     from importlib import import_module
 
     monkeypatch.syspath_prepend(str(CATALOG.parents[2]))
-    audit = import_module("scripts.audit_entity_relevance")
+    audit = import_module("scripts.archive.audit_entity_relevance")
     rows = [
         {
             "event": event,

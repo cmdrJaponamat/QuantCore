@@ -15,7 +15,7 @@
 в журнале импорта HTTP 404 для пакета 10.11.2022. Импорт и сборщики
 не изменялись. Рыночные реакции, holdout с 2023 года и ML исключены.
 
-- [Отбор](../../scripts/sample_expert_events.py) по 1 дате в каждом из
+- [Отбор](../../scripts/archive/sample_expert_events.py) по 1 дате в каждом из
   1 000 равных интервалов. Допуск ±2 дня при отсутствии кандидата.
   Фактически 03.01.2010–07.11.2022, по 77–78 событий за полный год,
   67 в 2022 году. Для дневных файлов дата события совпадает с днём
@@ -138,12 +138,12 @@ SHA-256 файла фиксации `d3707da5dd2c2b7d497c74362c170a9d6041cdbfe28
 ```bash
 umask 077
 base=~/.local/share/quantcore
-uv run --offline --locked python scripts/score_expert_events.py "$base/expert-eurusd-01"
+uv run --offline --locked python -m scripts.archive.score_expert_events "$base/expert-eurusd-01"
 # Повтор отбора в новый каталог на том же снимке, без генерации меток
-uv run --offline --locked python scripts/sample_expert_events.py "$base" "$base/expert-redraw"
+uv run --offline --locked python -m scripts.archive.sample_expert_events "$base" "$base/expert-redraw"
 ```
 
-[Пересчёт](../../scripts/score_expert_events.py) требует исходный
+[Пересчёт](../../scripts/archive/score_expert_events.py) требует исходный
 закрытый комплект, проверяет фиксацию, парность и порядок, выводит
 только агрегаты. Для повторного независимого исследования нужны
 новая фиксация и собственная разметка.

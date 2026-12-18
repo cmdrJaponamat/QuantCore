@@ -48,7 +48,7 @@ def test_bootstrap_retains_zero_signal_days_and_resamples_the_ratio():
 def test_baseline_reads_only_completed_targets(monkeypatch):
     pytest.importorskip("lightgbm")
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
-    experiment = importlib.import_module("scripts.train_ecb_experiment_ii")
+    experiment = importlib.import_module("scripts.archive.train_ecb_experiment_ii")
 
     def example(day, value):
         return Example(

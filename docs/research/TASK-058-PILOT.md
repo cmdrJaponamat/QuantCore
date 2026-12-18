@@ -1,6 +1,6 @@
 # TASK-058 — ограниченный пилот H.10
 
-Проверено 17.12.2026. Локальные данные находятся в `/tmp/quantcore-task058-verified/` и не входят в Git. Команда: `uv run --offline --locked python scripts/pilot_h10.py --output /tmp/quantcore-task058-verified`; контрольный повтор: та же команда с `--offline`. Скрипт использует Collector/Backfill, DuckDB и аналитическую проекцию TASK-028. Исполнялась только фиксированная выборка из четырёх выпусков, затем тот же файл повторно; сетевой бюджет — четыре GET, 361030 байт, $0. До 12 выпусков, 450 строк, 10 MiB HTTP, 100 MiB staging, 5 минут и 512 MiB RAM лимиты не превышены.
+Проверено 17.12.2026. Локальные данные находятся в `/tmp/quantcore-task058-verified/` и не входят в Git. Команда: `uv run --offline --locked python -m scripts.archive.pilot_h10 --output /tmp/quantcore-task058-verified`; контрольный повтор: та же команда с `--offline`. Скрипт использует Collector/Backfill, DuckDB и аналитическую проекцию TASK-028. Исполнялась только фиксированная выборка из четырёх выпусков, затем тот же файл повторно; сетевой бюджет — четыре GET, 361030 байт, $0. До 12 выпусков, 450 строк, 10 MiB HTTP, 100 MiB staging, 5 минут и 512 MiB RAM лимиты не превышены.
 
 ## Права, версии и время
 

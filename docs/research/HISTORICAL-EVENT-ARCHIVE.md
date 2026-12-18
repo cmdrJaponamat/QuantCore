@@ -203,7 +203,7 @@ train P90, корень из суммы квадратов пяти послед
 календарных дней. Эта мера новизны относится к архивным аннотациям.
 
 ```bash
-uv run --offline --locked --extra research python scripts/study_gdelt_ecb_association.py \
+uv run --offline --locked --extra research python -m scripts.archive.study_gdelt_ecb_association \
   --root ~/.local/share/quantcore/research/task032-3b2a38db \
   --archive ~/.local/share/quantcore/gdelt-event-archive-2010-2022 \
   --plan docs/research/EVENT-REACTION-PLAN.json
