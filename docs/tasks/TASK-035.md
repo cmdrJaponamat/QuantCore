@@ -1,6 +1,6 @@
 # TASK-035 — Statistical Baselines & Evaluation Protocol
 
-**Статус — REVIEW.** TASK-031 принята. [Дорожная карта](../ROADMAP.md#task-035)
+**Статус — DONE.** Владелец принял результат. TASK-031 принята. [Дорожная карта](../ROADMAP.md#task-035)
 
 Реализованы пять статистических baseline на 1, 5 и 20 публикаций, общий
 хронологический walk-forward, раздельные train и validation, исключение
