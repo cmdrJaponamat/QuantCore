@@ -1,6 +1,6 @@
 # TASK-032 — First ML MVP Preparation
 
-**Статус — REVIEW.** TASK-035 принята. [Дорожная карта](../ROADMAP.md#task-032)
+**Статус — DONE.** Владелец принял TASK-032. TASK-035 принята ранее. [Дорожная карта](../ROADMAP.md#task-032)
 
 Собран локальный воспроизводимый датасет ECB для будущей TASK-036.
 Переиспользованы Feature Engine и реестр TASK-031, цели и baseline-маска
