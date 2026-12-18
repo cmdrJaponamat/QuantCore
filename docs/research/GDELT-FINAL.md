@@ -1,6 +1,6 @@
 # Финальная проверка обогащения GDELT · EUR/USD
 
-**REVIEW · 18.12.2026 · исследовательский этап TASK-054.**
+**DONE · 18.12.2026 · исследовательский этап TASK-054.**
 [ADR-066](../decisions/ADR-066-event-driven-multi-model.md), только Event Analysis.
 Предыдущая [слепая оценка](EXPERT-EVENT-CLASSIFICATION.md) принята.
 [Критерии](GDELT-FINAL-GATE.md) записаны до анализа.

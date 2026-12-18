@@ -2,6 +2,8 @@
 
 ## В разработке
 
+- Принята GDELT Enrichment Final Evaluation. На REVIEW представлен [ADR-067](decisions/ADR-067-universal-event-processing.md) с аудитом Event v1, контрактами компонентов и планом перехода. Изменения ограничены документацией.
+
 - Принята Expert Event Classification Research. На REVIEW представлена [финальная проверка GDELT](research/GDELT-FINAL.md). У 66 из 188 событий получены предварительные определённые метки. Расширенный импорт только предложен.
 
 - Технически принят Event Relevance & Entity Mapping. На REVIEW представлен [аудит EUR/USD](research/EXPERT-EVENT-CLASSIFICATION.md) с раздельной оценкой случайной и целевых выборок. Исследовательский вариант не включён в рабочую сортировку.
