@@ -62,7 +62,7 @@ class Plan(DomainModel):
         return sha256(self.model_dump_json().encode()).hexdigest()
 
 
-def _matrix(rows: tuple[Input, ...]) -> np.ndarray:
+def feature_matrix(rows: tuple[Input, ...]) -> np.ndarray:
     return np.asarray(
         [[np.nan if value is None else value for value in row.features] for row in rows],
         dtype=np.float64,
@@ -78,27 +78,41 @@ class Fit:
 def _fit(batch: Batch, parameters: Parameters, plan: Plan) -> Fit:
     started = perf_counter()
     train = lgb.Dataset(
-        _matrix(tuple(row.inputs for row in batch.train)),
+        feature_matrix(tuple(row.inputs for row in batch.train)),
         label=[row.target for row in batch.train],
         weight=[row.inputs.weight for row in batch.train],
         feature_name=list(batch.feature_order),
     )
-    model = lgb.train(
+    model = fit_booster(
+        train, parameters, objective="regression_l1", threads=plan.threads, seed=plan.seed
+    )
+    return Fit(model, perf_counter() - started)
+
+
+def fit_booster(
+    train: lgb.Dataset,
+    parameters: Parameters,
+    *,
+    objective: Literal["regression_l1", "binary"],
+    threads: int,
+    seed: int,
+) -> lgb.Booster:
+    """Common bounded deterministic training settings for research experiments."""
+    return lgb.train(
         {
             **parameters.model_dump(exclude={"rounds"}),
-            "objective": "regression_l1",
+            "objective": objective,
             "device_type": "cpu",
             "deterministic": True,
             "force_col_wise": True,
-            "num_threads": plan.threads,
-            "seed": plan.seed,
-            "data_random_seed": plan.seed,
+            "num_threads": threads,
+            "seed": seed,
+            "data_random_seed": seed,
             "verbosity": -1,
         },
         train,
         num_boost_round=parameters.rounds,
     )
-    return Fit(model, perf_counter() - started)
 
 
 def _mae(actual: tuple[float, ...], predicted: np.ndarray) -> float:
@@ -111,7 +125,7 @@ def tune(dataset: Dataset, experiment: Experiment, plan: Plan) -> tuple[dict, fl
     elapsed = 0.0
     for year in plan.tuning_years:
         for batch, targets in prepare_tuning_batches(dataset, experiment, year):
-            inputs = _matrix(batch.predict)
+            inputs = feature_matrix(batch.predict)
             trials = results.setdefault(batch.unit, [[] for _ in plan.grid])
             for parameters, trial in zip(plan.grid, trials, strict=True):
                 fit = _fit(batch, parameters, plan)
@@ -174,7 +188,7 @@ def final_fit(
         content = model_path.read_bytes()
         restored = lgb.Booster(model_file=str(model_path))
         inputs = tuple(row for fold in folds for row in fold[unit].predict)
-        matrix = _matrix(inputs)
+        matrix = feature_matrix(inputs)
         values = fit.model.predict(matrix, num_threads=plan.threads)
         if not np.array_equal(values, restored.predict(matrix, num_threads=plan.threads)):
             raise ValueError("model_roundtrip_mismatch")
@@ -188,7 +202,7 @@ def final_fit(
             for row, value in zip(inputs, values, strict=True)
         )
         training_prediction = fit.model.predict(
-            _matrix(tuple(row.inputs for row in first.train)), num_threads=plan.threads
+            feature_matrix(tuple(row.inputs for row in first.train)), num_threads=plan.threads
         )
         tuning_mae = float(np.mean([r["mae"] for r in choices[unit]["trials"][selected]]))
         summaries[unit] = {

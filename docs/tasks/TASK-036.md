@@ -16,4 +16,6 @@ Zero на 0,013% при пороге 2%; парный интервал вклю�
 ограничение TTL-restricted PERSIST действует.
 
 [ML Experiment Diagnostics](../research/ML-EXPERIMENT-DIAGNOSTICS.md) описывает
-проверку прогнозов, режимов, винтажей и план второго эксперимента. Статус REVIEW.
+проверку прогнозов, режимов, винтажей и план второго эксперимента. Статус DONE.
+[ML Experiment II](../research/ML-EXPERIMENT-II-RESULTS.md) — REVIEW, отдельный
+исследовательский прогон по трём новым целям.

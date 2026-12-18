@@ -1,0 +1,29 @@
+{
+  "version": "ecb-experiment-ii-v1",
+  "dataset_sha256": "3b2a38db900cc3dd5dbaa90848c72bf7329ddaf23a027666ffc2974eca82b7a9",
+  "horizon": 1,
+  "inner_years": [2017, 2018, 2019],
+  "seed": 36,
+  "threads": 2,
+  "grid": [
+    {"num_leaves": 4, "min_data_in_leaf": 100, "learning_rate": 0.03, "rounds": 40},
+    {"num_leaves": 8, "min_data_in_leaf": 60, "learning_rate": 0.03, "rounds": 80},
+    {"num_leaves": 16, "min_data_in_leaf": 40, "learning_rate": 0.03, "rounds": 120}
+  ],
+  "scopes": ["individual", "pooled"],
+  "peer_factor": [false, true],
+  "compact_features": ["return_log_1", "sma_ratio", "volatility", "regime_vol_ratio", "weekday_sin", "weekday_cos"],
+  "primary_variant": "pooled-compact-base",
+  "rolling_window": 20,
+  "tail_quantile": 0.9,
+  "nominal_coverage": [0.1, 0.2, 0.3, 0.5, 1.0],
+  "bootstrap_block": 20,
+  "bootstrap_draws": 39999,
+  "family_comparisons": 96,
+  "relative_loss_reduction": 0.02,
+  "minimum_directional_gain": 0.01,
+  "minimum_signal_dates": 50,
+  "minimum_signal_rows": 200,
+  "minimum_tail_episodes": 50,
+  "calibration_bins": 10
+}

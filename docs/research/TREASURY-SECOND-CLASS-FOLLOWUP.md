@@ -7,8 +7,8 @@
 собственные открытые данные в коммерческих и некоммерческих целях. Изучен
 [конкретный набор Treasury Securities Auctions Data](https://fiscaldata.treasury.gov/datasets/treasury-securities-auctions-data/treasury-securities-auctions-data-updated):
 обновлённая таблица имеет endpoint
-`/v1/accounting/od/treasury_securities_auctions_v2`; `record_date` обозначена
-как **дата** публикации. [Календарь выпусков](https://fiscaldata.treasury.gov/release-calendar/)
+`/v1/accounting/od/treasury_securities_auctions_v2`; `record_date` имеет
+тип даты. Сверка ниже проверяет смысл поля на конкретных выпусках. [Календарь выпусков](https://fiscaldata.treasury.gov/release-calendar/)
 показывает планируемые даты и время, но не подтверждает точное время появления
 каждой версии строки или историю исправлений. В описании набора нет достаточной
 цепочки винтажей для исторического PIT-допуска.
@@ -40,3 +40,26 @@ Fiscal Data подтверждён общими условиями; PIT-дост
 исправления и охват v2 против старой схемы. Срок и дата выпуска не гарантируют,
 что результат был известен к cutoff ECB. Дополнительные источники и порядок
 приоритетов описаны в [диагностике](ML-EXPERIMENT-DIAGNOSTICS.md).
+
+## Сверка релизов TreasuryDirect для ML Experiment II
+
+Проверены пять датированных PDF результатов 2-Year Note: [22.02.2022](https://www.treasurydirect.gov/instit/annceresult/press/preanre/2022/R_20220222_4.pdf),
+[24.05.2022](https://www.treasurydirect.gov/instit/annceresult/press/preanre/2022/R_20220524_1.pdf),
+[27.06.2022](https://www.treasurydirect.gov/instit/annceresult/press/preanre/2022/R_20220627_2.pdf),
+[26.09.2022](https://treasurydirect.gov/instit/annceresult/press/preanre/2022/R_20220926_3.pdf)
+и [23.06.2026](https://www.treasurydirect.gov/instit/annceresult/press/preanre/2026/R_20260623_2.pdf).
+Каждый CUSIP дал по одной записи в каждом API. У всех пяти совпали высокая
+принятая доходность и bid-to-cover из примечания PDF, а дата релиза PDF
+совпала с `comp_auction_close_date` в v2 и `auction_date` в старом API.
+В этом срезе `record_date` во всех случаях равна `issue_date` и позже
+PDF на 3–7 календарных дней. Поле нельзя использовать как время первого
+появления. Фильтр v2 по `auction_date` вернул HTTP 404. В v2 для этого
+сопоставления использованы CUSIP и `comp_auction_close_date`.
+
+PDF указывают дату и предназначение для немедленного распространения,
+но время первоначальной выдачи версии и историю исправлений не установили.
+Время закрытия приёма заявок отдельно от времени публикации результата.
+При включении иностранной ставки в FX-срез использовать доказанный UTC
+момент первого получения версии. При наличии только даты запись остаётся
+в ретроспективном наборе сверки. Рыночные массивы не сохранялись, Treasury
+не участвовал в обучении ECB.
