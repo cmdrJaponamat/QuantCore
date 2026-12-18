@@ -8,6 +8,7 @@ import re
 import resource
 import shutil
 import sqlite3
+from collections import Counter
 from collections.abc import Iterable
 from contextlib import closing
 from datetime import UTC, date, datetime
@@ -62,6 +63,7 @@ class ArchivePlan(DomainModel):
     allowed_missing_daily: Annotated[int, Field(ge=0, le=366)]
     known_missing_daily: tuple[str, ...] = ("20140123", "20140124", "20140125", "20140319")
     timeout_seconds: Annotated[float, Field(gt=0, le=60)]
+    max_rejected_fraction: Annotated[float, Field(ge=0, le=0.005)] = 0.001
     max_member_wall_seconds: Annotated[int, Field(ge=30, le=600)] = 180
     network_attempts: Annotated[int, Field(ge=1, le=5)] = 3
     retry_initial_seconds: Annotated[int, Field(ge=1, le=30)] = 2
@@ -143,11 +145,11 @@ def project(fields: list[str], archive: ArchiveFile, start: str, end: str) -> tu
         not IDS.fullmatch(identity)
         or not DIGITS.fullmatch(event)
         or not (CODES.fullmatch(action) or action == "---")
-        or not DIGITS.fullmatch(provider)
+        or (provider and not DIGITS.fullmatch(provider))
     ):
         raise ValueError("GD_ARCHIVE_INVALID_FIELDS")
     if (archive.early and not event.startswith(archive.period)) or (
-        not archive.early and provider != archive.period
+        not archive.early and provider and provider != archive.period
     ):
         raise ValueError("GD_ARCHIVE_WRONG_PARTITION")
     if not start <= event <= end:
@@ -176,8 +178,45 @@ def project(fields: list[str], archive: ArchiveFile, start: str, end: str) -> tu
     )
 
 
+CONTENT_COLUMNS = {
+    "event_base_code": "VARCHAR",
+    "quad_class": "UTINYINT",
+    "goldstein": "DECIMAL(7,3)",
+    "mention_count": "UBIGINT",
+    "source_count": "UBIGINT",
+    "article_count": "UBIGINT",
+    "average_tone": "DECIMAL(10,6)",
+    "action_country_fips": "VARCHAR",
+}
+DECIMAL_FIELD = re.compile(r"-?[0-9]{1,3}(?:\.[0-9]{1,12})?\Z")
+FIPS_COUNTRY = re.compile(r"[A-Z]{2}\Z")
+
+
+def content_fields(fields: list[str]) -> tuple[str, ...]:
+    base = fields[27]
+    quad, goldstein, mentions, sources, articles, tone = fields[29:35]
+    action_country = fields[51]
+    return (
+        base if CODES.fullmatch(base) else "",
+        quad if quad in {"1", "2", "3", "4"} else "",
+        goldstein if DECIMAL_FIELD.fullmatch(goldstein) and -10 <= float(goldstein) <= 10 else "",
+        *(
+            v if v.isascii() and v.isdigit() and len(v) <= 12 else ""
+            for v in (mentions, sources, articles)
+        ),
+        tone if DECIMAL_FIELD.fullmatch(tone) and -100 <= float(tone) <= 100 else "",
+        action_country if FIPS_COUNTRY.fullmatch(action_country) else "",
+    )
+
+
 def project_zip(
-    raw: Path, output: Path, archive: ArchiveFile, plan: ArchivePlan, workspace: Path
+    raw: Path,
+    output: Path,
+    archive: ArchiveFile,
+    plan: ArchivePlan,
+    workspace: Path,
+    *,
+    rejected: Counter | None = None,
 ) -> tuple[int, int, int]:
     rows = kept = 0
     start, end = f"{plan.first_year}0101", f"{plan.last_year}1231"
@@ -198,20 +237,32 @@ def project_zip(
             write = csv.writer(file, delimiter="\t", lineterminator="\n").writerow
             for line in source:
                 rows += 1
-                item = project(line.decode("utf-8").rstrip("\r\n").split("\t"), archive, start, end)
+                fields = line.decode("utf-8").rstrip("\r\n").split("\t")
+                try:
+                    item = project(fields, archive, start, end)
+                except ValueError as error:
+                    if rejected is None or str(error) not in {
+                        "GD_ARCHIVE_INVALID_FIELDS",
+                        "GD_ARCHIVE_WRONG_PARTITION",
+                    }:
+                        raise
+                    rejected[str(error)] += 1
+                    continue
                 if item is not None:
-                    write(item)
+                    write((*item, *content_fields(fields)))
                     kept += 1
                 if rows % 50_000 == 0:
                     resource_check(workspace, plan)
+    if rejected and sum(rejected.values()) > rows * plan.max_rejected_fraction:
+        raise ValueError(f"GD_ARCHIVE_QUALITY_BUDGET:{dict(rejected)}:{rows}")
     return rows, kept, members[0].file_size
 
 
 OUTPUT_COLUMNS = """
     source_id UBIGINT, event_day DATE, provider_added_day DATE, event_code VARCHAR,
     category VARCHAR, assertion VARCHAR, country1 VARCHAR, country2 VARCHAR,
-    organization1_kind VARCHAR, organization2_kind VARCHAR
-"""
+    organization1_kind VARCHAR, organization2_kind VARCHAR,
+""" + ", ".join(f"{key} {dtype}" for key, dtype in CONTENT_COLUMNS.items())
 INPUT_COLUMNS = {
     key: "VARCHAR"
     for key in (
@@ -225,6 +276,7 @@ INPUT_COLUMNS = {
         "country2",
         "organization1_kind",
         "organization2_kind",
+        *CONTENT_COLUMNS,
     )
 }
 
@@ -233,12 +285,14 @@ def save_parquet(db, text_file: Path, output: Path, receipt: dict, kept: int) ->
     db.execute("DROP TABLE IF EXISTS projected")
     db.execute(f"CREATE TEMP TABLE projected ({OUTPUT_COLUMNS})")
     if kept:
+        typed_content = ", ".join(f"{key}::{dtype}" for key, dtype in CONTENT_COLUMNS.items())
         db.execute(
-            """
+            f"""
             INSERT INTO projected
             SELECT source_id::UBIGINT, strptime(event_day,'%Y%m%d')::DATE,
                    strptime(provider_added_day,'%Y%m%d')::DATE, event_code, category,
-                   assertion, country1, country2, organization1_kind, organization2_kind
+                   assertion, country1, country2, organization1_kind, organization2_kind,
+                   {typed_content}
             FROM read_csv(?, columns=?, delim='\t', header=false, auto_detect=false)
         """,
             [str(text_file), INPUT_COLUMNS],
@@ -359,7 +413,8 @@ def read_parts(workspace: Path, *, completed_year: int) -> Iterable[dict]:
 def create_views(db, root: Path) -> None:
     files = str(root / "events" / "*" / "*" / "events.parquet").replace("'", "''")
     db.execute(
-        f"CREATE OR REPLACE VIEW event_package_versions AS SELECT * FROM read_parquet('{files}')"
+        "CREATE OR REPLACE VIEW event_package_versions AS "
+        f"SELECT * FROM read_parquet('{files}', union_by_name=true)"
     )
     db.execute("""
         CREATE OR REPLACE VIEW events_archive AS

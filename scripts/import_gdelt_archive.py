@@ -7,6 +7,7 @@ import re
 import shutil
 import sqlite3
 import time
+from collections import Counter
 from contextlib import closing
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -154,7 +155,8 @@ def load_file(
         )
         artifact.mkdir()
         received_at = downloader.get(item.name, raw, limit=plan.max_member_wire_bytes)
-        rows, kept, expanded = project_zip(raw, projected, item, plan, workspace)
+        rejected = Counter()
+        rows, kept, expanded = project_zip(raw, projected, item, plan, workspace, rejected=rejected)
         if rows == 0 or kept == 0:
             raise ValueError("GD_ARCHIVE_UNEXPECTED_EMPTY")
         receipt = {
@@ -169,13 +171,18 @@ def load_file(
             "sha256": checksum(raw),
             "wire_bytes": raw.stat().st_size,
             "rows_read": rows,
-            "out_of_period": rows - kept,
+            "out_of_period": rows - kept - sum(rejected.values()),
+            "rejected": dict(rejected),
             "expanded_bytes": expanded,
         }
         raw.unlink()
         parquet = artifact / "events.parquet"
         require_policy(received_at)
         receipt["rows"] = save_parquet(db, projected, parquet, receipt, kept)
+        receipt["content_schema"] = "gdelt-event-content-v1"
+        receipt["missing_provider_day"] = db.execute(
+            "SELECT count(*) FROM partition_data WHERE provider_added_day IS NULL"
+        ).fetchone()[0]
         receipt["exact_duplicates"] = kept - receipt["rows"]
         receipt["parquet_bytes"] = parquet.stat().st_size
         receipt["parquet_sha256"] = checksum(parquet)

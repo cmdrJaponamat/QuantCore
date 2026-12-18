@@ -1,6 +1,6 @@
 # Historical Event Archive & Market Reaction Research
 
-**Статус — REVIEW · 18.12.2026.** Владелец принял
+**Статус — DONE (промежуточный этап) · 18.12.2026.** Владелец принял
 [Historical Event Data & Market Expansion](HISTORICAL-EVENT-EXPANSION.md).
 Архитектурная основа — [ADR-066](../decisions/ADR-066-event-driven-multi-model.md).
 Импорт и исследование выполняются на домашнем ПК. Дорожная карта не изменена.
@@ -221,3 +221,5 @@ TASK-038 закрыта, TASK-001 BLOCKED. TTL-restricted PERSIST действу
 Проверка ссылок и 63 идентификаторов пройдена. Подграф 30 незавершённых
 задач ацикличен. В неизменённой дорожной карте остаётся цикл завершённых
 задач TASK-008 → TASK-010 → TASK-012 → TASK-008.
+
+Продолжение импорта и [Event Intelligence & Market Reaction Research](EVENT-INTELLIGENCE-RESEARCH.md).
