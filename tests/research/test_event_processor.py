@@ -42,14 +42,16 @@ def test_relevance_controls_and_asof(tmp_path, monkeypatch):
               countries, []::VARCHAR[] currencies, []::VARCHAR[] organizations,
               []::VARCHAR[] sectors, instruments, NULL::DOUBLE tone, 1 conflict_class,
               NULL::DOUBLE severity_proxy, NULL::DOUBLE physical_scale,
-              5 reported_sources, 10 mention_count, NULL::DOUBLE surprise
+              5 reported_sources, 10 mention_count, NULL::DOUBLE surprise,
+              CASE WHEN id='f' THEN '[null,USA]' ELSE '[USA,null]' END AS actor_direction
             FROM (VALUES
                ('a','1','2026-12-18T02:00:00Z','statement',['USA'],['asset']),
                ('a','2','2026-12-20T02:00:00Z','revised',['USA'],['asset']),
                ('b','1','2026-12-18T02:00:00Z','statement',['USA'],[]),
                ('c','1','2026-12-18T02:00:00Z','statement',['GBR'],[]),
                ('d','1','2026-12-18T02:00:00Z','statement',[],[]),
-               ('e','1','2026-12-18T02:00:00Z','statement',['USA'],[])
+               ('e','1','2026-12-18T02:00:00Z','statement',['USA'],[]),
+               ('f','1','2026-12-18T02:00:00Z','statement',['USA'],[])
             ) AS f(id,revision,stamp,category,countries,instruments)
         """,
             [key],
@@ -57,11 +59,12 @@ def test_relevance_controls_and_asof(tmp_path, monkeypatch):
         with pytest.raises(StoragePolicyError, match="UNTRUSTED"):
             build_profiles(db, rules, cutoff, {}, cutoff + timedelta(days=2))
         build_profiles(db, rules, cutoff, runner.POLICIES, cutoff + timedelta(days=2))
-        assert db.execute("SELECT count(*) FROM event_members").fetchone()[0] == 5
+        assert db.execute("SELECT count(*) FROM event_members").fetchone()[0] == 6
         assert db.execute("SELECT max(reports) FROM event_profiles").fetchone()[0] == 2
         assert db.execute("SELECT level FROM event_relevance ORDER BY 1").fetchall() == [
             ("HIGH",),
             ("LOW",),
+            ("POTENTIAL",),
             ("POTENTIAL",),
             ("UNKNOWN",),
         ]
@@ -86,7 +89,7 @@ def test_relevance_controls_and_asof(tmp_path, monkeypatch):
         )
         assert query_research(db, tmp_path, manifest, query, runner.POLICIES).fetchall() == []
         allowed = query_research(db, tmp_path, manifest, query, runner.POLICIES, pit=False)
-        assert len(allowed.fetchall()) == 4
+        assert len(allowed.fetchall()) == 5
         with pytest.raises(ValueError, match="EARLIER_SNAPSHOT"):
             query_research(
                 db,

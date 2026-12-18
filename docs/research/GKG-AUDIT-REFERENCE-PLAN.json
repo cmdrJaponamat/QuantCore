@@ -1,0 +1,27 @@
+{
+  "version": "gkg-audit-v2-independent-check",
+  "max_wire_bytes": 30000000,
+  "min_confidence": 60,
+  "seed": "quantcore-audit-20261218",
+  "samples_per_stratum": 3,
+  "slots": {
+    "reference-check": ["20220615193000", "20220615194500", "20220616120000"]
+  },
+  "instruments": {
+    "EUR/USD": {"event_countries": ["EUR", "USA"], "gkg_countries": ["US"],
+                "institutions": ["federal reserve", "federal reserve system",
+                                 "european central bank", "bureau of labor statistics"]},
+    "EUR/GBP": {"event_countries": ["EUR", "GBR"], "gkg_countries": ["UK"],
+                "institutions": ["bank of england", "european central bank"]}
+  },
+  "themes": ["ECON_INFLATION", "WB_444_MONETARY_POLICY", "WB_442_INFLATION"],
+  "references": [
+    {"id": "fed-release", "scope": "EUR/USD", "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20220615a.htm"},
+    {"id": "boe-release", "scope": "EUR/GBP", "url": "https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2022/june-2022"},
+    {"id": "fed-axios", "scope": "EUR/USD", "url": "https://www.axios.com/2022/06/15/inflation-rate-hike-federal-reserve"},
+    {"id": "fed-investing", "scope": "EUR/USD", "url": "https://www.investing.com/news/economy/fed-raises-rates-by-075-as-rampant-inflation-forces-biggest-hike-since-1994-2837515"},
+    {"id": "fed-global", "scope": "EUR/USD", "url": "https://globalnews.ca/news/8922181/federal-reserve-interest-rate-hike-june-2022-inflation/"},
+    {"id": "fed-marketscreener", "scope": "EUR/USD", "url": "https://www.marketscreener.com/news/latest/Stocks-rally-Treasury-yields-rise-after-Fed-lifts-rates-by-75-bps-40734274/"},
+    {"id": "boe-lse", "scope": "EUR/GBP", "url": "https://www.lse.co.uk/news/london-market-midday-bank-of-england-hikes-key-interest-rate-to-125-ddnsxs639b8h3kb.html"}
+  ]
+}

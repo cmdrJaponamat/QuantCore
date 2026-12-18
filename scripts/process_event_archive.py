@@ -79,6 +79,8 @@ def gdelt_relation(db, paths, start, end):
           package_sha256 AS source_fingerprint, source_package, source_id, policy_id,
           event_day, received_at, available_at, published_at, pit_eligible, source_schema AS cohort,
           category, coalesce(event_base_code,event_code) AS subcategory, event_code, assertion,
+          to_json(row(country1, organization1_kind, country2, organization2_kind))
+            AS actor_direction,
           list_sort(list_distinct([country1,country2])) AS countries, []::VARCHAR[] AS currencies,
           list_sort(list_distinct([organization1_kind,organization2_kind])) AS organizations,
           []::VARCHAR[] AS sectors, []::VARCHAR[] AS instruments, average_tone AS tone,

@@ -1,6 +1,6 @@
 # Deterministic Event Processor
 
-**Статус — REVIEW.** Предыдущий [Event Intelligence & Market Reaction Research](EVENT-INTELLIGENCE-RESEARCH.md)
+**Статус — DONE (техническая приёмка).** Предыдущий [Event Intelligence & Market Reaction Research](EVENT-INTELLIGENCE-RESEARCH.md)
 принят как промежуточный этап. Обработчик следует
 [ADR-066](../decisions/ADR-066-event-driven-multi-model.md).
 
@@ -85,3 +85,5 @@ uv run --offline --locked --extra research python scripts/process_event_archive.
 Следующий шаг — сверить качество групп и контрольной выборки вручную,
 а затем проверить подтверждённые версии связей организаций, отраслей
 и инструментов. Исторический PIT и обучение остаются закрыты.
+
+Аудит классификации и направленного ключа описан отдельно. [Отчёт](EVENT-CLASSIFICATION-AUDIT.md)

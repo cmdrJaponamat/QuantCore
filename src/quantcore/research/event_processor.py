@@ -18,7 +18,8 @@ OPERATIONS = (
     StoragePermission.EXPORT,
     StoragePermission.STATISTICAL,
 )
-PROFILE_VERSION = "deterministic-event-v1"
+PROFILE_VERSION = "deterministic-event-v2"
+READABLE_PROFILE_VERSIONS = (PROFILE_VERSION, "deterministic-event-v1")
 
 
 class InstrumentRule(DomainModel):
@@ -72,8 +73,10 @@ def build_profiles(db, rules: Rules, cutoff: datetime, policies: dict, now: date
           OR (pit_eligible AND published_at IS NULL)
     """).fetchone()[0]:
         raise ValueError("EVENT_INVALID_PROVENANCE")
+    columns = {row[0] for row in db.execute("DESCRIBE event_deliveries").fetchall()}
+    actor_direction = "actor_direction" if "actor_direction" in columns else "NULL::VARCHAR"
     db.execute(
-        """
+        f"""
         CREATE TEMP TABLE event_members AS
         WITH revisions AS (
             SELECT * FROM event_deliveries WHERE available_at <= ?
@@ -85,6 +88,7 @@ def build_profiles(db, rules: Rules, cutoff: datetime, policies: dict, now: date
             subcategory := subcategory, assertion := assertion,
             countries := countries, currencies := currencies, organizations := organizations,
             sectors := sectors, instruments := instruments,
+            actor_direction := {actor_direction},
             fallback := CASE WHEN len(countries)+len(currencies)+len(organizations)
               +len(sectors)+len(instruments)=0 THEN source_identity END
         ))) AS event_id FROM revisions
@@ -174,7 +178,7 @@ def query_research(
     if selection.cutoff != datetime.fromisoformat(manifest["snapshot_at"]):
         raise ValueError("EVENT_QUERY_REQUIRES_EARLIER_SNAPSHOT")
     files = ("event_profiles", "event_relevance")
-    if manifest.get("version") != PROFILE_VERSION or not manifest.get("policies"):
+    if manifest.get("version") not in READABLE_PROFILE_VERSIONS or not manifest.get("policies"):
         raise ValueError("EVENT_INVALID_MANIFEST")
     paths = [directory / f"{name}.parquet" for name in files]
     if any(checksum(p) != manifest["artifacts"][p.name] for p in paths):

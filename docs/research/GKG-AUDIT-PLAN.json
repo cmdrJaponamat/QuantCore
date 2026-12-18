@@ -1,0 +1,22 @@
+{
+  "version": "gkg-audit-v1",
+  "max_wire_bytes": 100663296,
+  "min_confidence": 60,
+  "seed": "quantcore-audit-20261218",
+  "samples_per_stratum": 3,
+  "slots": {
+    "development": ["20220609114500", "20220609120000", "20220609121500",
+                    "20220610123000", "20220610124500", "20220610130000"],
+    "check": ["20220615180000", "20220615181500", "20220615183000",
+              "20220616110000", "20220616111500", "20220616113000"]
+  },
+  "instruments": {
+    "EUR/USD": {"event_countries": ["EUR", "USA"], "gkg_countries": ["US"],
+                "institutions": ["federal reserve", "federal reserve system",
+                                 "european central bank", "bureau of labor statistics"]},
+    "EUR/GBP": {"event_countries": ["EUR", "GBR"], "gkg_countries": ["UK"],
+                "institutions": ["bank of england", "european central bank"]}
+  },
+  "themes": ["ECON_INFLATION", "ECON_INTEREST_RATES", "ECON_CENTRALBANK",
+             "WB_442_INFLATION", "WB_1104_MACROECONOMIC_VULNERABILITY_AND_DEBT"]
+}
