@@ -5,7 +5,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 
 @dataclass(frozen=True)
@@ -27,6 +27,21 @@ def web_fingerprint(collection: str, identifier: str) -> str | None:
     except ValueError:
         return None
     return sha256(identifier.encode()).hexdigest()
+
+
+def reference_url_key(identifier: str) -> str | None:
+    """Conservative audit-only equivalence, preserving semantic query parameters."""
+    if web_fingerprint("1", identifier) is None:
+        return None
+    parts = urlsplit(identifier)
+    query = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if not k.startswith("utm_")
+    ]
+    return sha256(
+        f"{parts.netloc.lower()}{parts.path.rstrip('/')}?{urlencode(query)}".encode()
+    ).hexdigest()
 
 
 def project_gkg(row: list[str], slot: str, allowed_institutions: set[str]) -> Document | None:

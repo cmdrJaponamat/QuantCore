@@ -17,7 +17,13 @@ from quantcore.adapters.gdelt_pilot import ATTRIBUTION, BASE_URL, POLICY
 from quantcore.core.enums import DataPermission
 from quantcore.research.event_archive import publish, write_json
 from quantcore.research.event_processor import check_policy
-from quantcore.research.gkg_audit import assess, metrics, project_gkg, web_fingerprint
+from quantcore.research.gkg_audit import (
+    assess,
+    metrics,
+    project_gkg,
+    reference_url_key,
+    web_fingerprint,
+)
 from quantcore.research.historical_events import parse_event, parse_mention
 
 SUFFIXES = {"A": ".export.CSV", "B": ".mentions.CSV", "C": ".gkg.csv"}
@@ -80,15 +86,30 @@ def process_slot(slot, inputs, plan):
     }
     gkg = defaultdict(set)
     locations = {}
+    web_mentions = set()
+    mention_refs = defaultdict(set)
+    known = {
+        key: item["id"]
+        for item in plan.get("references", ())
+        if (key := reference_url_key(item["url"]))
+    }
+    gkg_refs = defaultdict(set)
     for row in rows(inputs["C"], slot + SUFFIXES["C"]):
         document = project_gkg(row, slot, organizations)
         if document is not None:
             gkg[document.fingerprint].add(document)
+            if (ref := known.get(reference_url_key(row[4]))) is not None:
+                gkg_refs[ref].add(document.fingerprint)
     joined = {}
     for row in rows(inputs["B"], slot + SUFFIXES["B"]):
         mention = parse_mention(row)
         key = web_fingerprint(row[3], row[5])
-        if key is None or mention.identity not in events:
+        if key is None:
+            continue
+        web_mentions.add((mention.identity, key))
+        if (ref := known.get(reference_url_key(row[5]))) is not None:
+            mention_refs[ref].add((mention.identity, key))
+        if mention.identity not in events:
             continue
         if mention.mention_time > iso(slot):
             continue
@@ -148,6 +169,8 @@ def process_slot(slot, inputs, plan):
                     "matched": doc is not None,
                     "confidence": mention.confidence,
                     "themes": sorted(doc.themes.intersection(plan["themes"])) if doc else [],
+                    "institutions": sorted(doc.institutions) if doc else [],
+                    "document_geo": sorted(doc.countries) if doc else [],
                 }
             )
     return (
@@ -158,6 +181,18 @@ def process_slot(slot, inputs, plan):
             "gkg_documents": len(gkg),
             "event_document_pairs": len(joined),
             "joined_pairs": sum(r["document"] is not None for r in joined.values()),
+            "web_mention_pairs": len(web_mentions),
+            "unpaired_a": sum(identity not in events for identity, _ in web_mentions),
+            "reference_trace": {
+                ref: {
+                    "gkg": sorted(gkg_refs[ref]),
+                    "mentions": sorted(mention_refs[ref]),
+                    "events_present": sorted(
+                        events.keys() & {identity for identity, _ in mention_refs[ref]}
+                    ),
+                }
+                for ref in sorted(set(mention_refs) | set(gkg_refs))
+            },
         },
     )
 
@@ -266,6 +301,8 @@ def run(plan, output, *, preview=False):
                 evidence.extend(item | {"split": split} for item in pending)
                 locators.update(urls)
         selected = sample(evidence, plan)
+        if plan.get("retain_projected_cohort"):
+            write_json(stage / "cohort.json", evidence)
         challenge = challenge_sample(evidence, plan)
         write_json(
             stage / "pilot.json",
@@ -318,6 +355,38 @@ def evaluate(pilot, labels):
     }
 
 
+def resolve_review(workspace: Path, packet: Path, slot: str) -> list[dict]:
+    """Recover only a requested slot's locators, verified against the pilot receipt."""
+    pilot = json.loads((workspace / "pilot.json").read_text())
+    if pilot.get("policy") != AUDIT_POLICY.usage_policy_id or slot not in pilot["coverage"]:
+        raise ValueError("GKG_REVIEW_SLOT_NOT_IN_PILOT")
+    selected = defaultdict(list)
+    for row in json.loads(packet.read_text()):
+        if row["slot"] == slot:
+            selected[row["doc"]].append(row["review_id"])
+    if not selected:
+        return []
+    member = slot + SUFFIXES["B"]
+    source = BASE_URL + member + ".zip"
+    recorded = next(receipt for receipt in pilot["receipts"] if receipt["source"] == source)
+    now = datetime.now(UTC)
+    check_policy(AUDIT_POLICY, now, now)
+    results = {}
+    with TemporaryDirectory(dir=workspace.parent) as tmp, httpx.Client(timeout=25) as client:
+        path, _, digest = fetch(client, member, Path(tmp), 12 * MIB)
+        if digest != recorded["sha256"]:
+            raise ValueError("GKG_REVIEW_SOURCE_CHANGED")
+        for row in rows(path, member):
+            key = web_fingerprint(row[3], row[5])
+            if key in selected:
+                results[key] = row[5].split("#", 1)[0]
+    return [
+        {"review_id": review_id, "locator": results.get(key)}
+        for key, ids in selected.items()
+        for review_id in ids
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", type=Path)
@@ -325,8 +394,18 @@ def main():
     parser.add_argument("--allow-network", action="store_true")
     parser.add_argument("--blind-preview", action="store_true")
     parser.add_argument("--labels", type=Path)
+    parser.add_argument("--review-packet", type=Path)
+    parser.add_argument("--review-slot")
     args = parser.parse_args()
-    if args.labels:
+    if args.review_packet and args.review_slot and args.allow_network:
+        if (
+            len(args.review_slot) != 14
+            or not args.review_slot.isascii()
+            or not args.review_slot.isdigit()
+        ):
+            parser.error("Provide a 14-digit pilot slot.")
+        print(json.dumps(resolve_review(args.output, args.review_packet, args.review_slot)))
+    elif args.labels:
         print(
             json.dumps(
                 evaluate(

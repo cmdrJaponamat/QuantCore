@@ -1,0 +1,411 @@
+{
+  "version": "research-entity-links-v1",
+  "released_at": "2026-12-18T12:20:43+00:00",
+  "high_topics": [
+    "monetary-policy-decision",
+    "issuer-disclosure"
+  ],
+  "edges": [
+    {
+      "id": "euro-area-eur",
+      "origin": {
+        "kind": "country",
+        "key": "EUR"
+      },
+      "target": {
+        "kind": "currency",
+        "key": "EUR"
+      },
+      "strength": "DIRECT",
+      "valid_from": "1999-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.ecb.europa.eu/ecb/orga/escb/html/index.en.html"
+      ]
+    },
+    {
+      "id": "us-usd",
+      "origin": {
+        "kind": "country",
+        "key": "USA"
+      },
+      "target": {
+        "kind": "currency",
+        "key": "USD"
+      },
+      "strength": "DIRECT",
+      "valid_from": "1999-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html"
+      ]
+    },
+    {
+      "id": "gb-gbp",
+      "origin": {
+        "kind": "country",
+        "key": "GBR"
+      },
+      "target": {
+        "kind": "currency",
+        "key": "GBP"
+      },
+      "strength": "DIRECT",
+      "valid_from": "1999-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html"
+      ]
+    },
+    {
+      "id": "ca-cad",
+      "origin": {
+        "kind": "country",
+        "key": "CAN"
+      },
+      "target": {
+        "kind": "currency",
+        "key": "CAD"
+      },
+      "strength": "DIRECT",
+      "valid_from": "1999-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html"
+      ]
+    },
+    {
+      "id": "ecb-eur",
+      "origin": {
+        "kind": "central_bank",
+        "key": "org:ecb"
+      },
+      "target": {
+        "kind": "currency",
+        "key": "EUR"
+      },
+      "strength": "DIRECT",
+      "valid_from": "1999-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.ecb.europa.eu/ecb/orga/escb/html/index.en.html"
+      ]
+    },
+    {
+      "id": "fed-usd",
+      "origin": {
+        "kind": "central_bank",
+        "key": "org:federal-reserve"
+      },
+      "target": {
+        "kind": "currency",
+        "key": "USD"
+      },
+      "strength": "DIRECT",
+      "valid_from": "1999-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.federalreserve.gov/faqs/economy_12763.htm"
+      ]
+    },
+    {
+      "id": "boe-gbp",
+      "origin": {
+        "kind": "central_bank",
+        "key": "org:bank-of-england"
+      },
+      "target": {
+        "kind": "currency",
+        "key": "GBP"
+      },
+      "strength": "DIRECT",
+      "valid_from": "1999-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.bankofengland.co.uk/monetary-policy"
+      ]
+    },
+    {
+      "id": "fed-eurusd",
+      "origin": {
+        "kind": "central_bank",
+        "key": "org:federal-reserve"
+      },
+      "target": {
+        "kind": "instrument",
+        "key": "fx:ecb:reference:EUR/USD"
+      },
+      "strength": "DIRECT",
+      "valid_from": "1999-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.federalreserve.gov/faqs/economy_12763.htm"
+      ],
+      "required_topics": [
+        "monetary-policy-decision"
+      ]
+    },
+    {
+      "id": "boe-eurgbp",
+      "origin": {
+        "kind": "central_bank",
+        "key": "org:bank-of-england"
+      },
+      "target": {
+        "kind": "instrument",
+        "key": "fx:ecb:reference:EUR/GBP"
+      },
+      "strength": "DIRECT",
+      "valid_from": "1999-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.bankofengland.co.uk/monetary-policy"
+      ],
+      "required_topics": [
+        "monetary-policy-decision"
+      ]
+    },
+    {
+      "id": "eur-eurusd",
+      "origin": {
+        "kind": "currency",
+        "key": "EUR"
+      },
+      "target": {
+        "kind": "instrument",
+        "key": "fx:ecb:reference:EUR/USD"
+      },
+      "strength": "DIRECT",
+      "valid_from": "1999-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html"
+      ]
+    },
+    {
+      "id": "eur-eurgbp",
+      "origin": {
+        "kind": "currency",
+        "key": "EUR"
+      },
+      "target": {
+        "kind": "instrument",
+        "key": "fx:ecb:reference:EUR/GBP"
+      },
+      "strength": "DIRECT",
+      "valid_from": "1999-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html"
+      ]
+    },
+    {
+      "id": "usd-eurusd",
+      "origin": {
+        "kind": "currency",
+        "key": "USD"
+      },
+      "target": {
+        "kind": "instrument",
+        "key": "fx:ecb:reference:EUR/USD"
+      },
+      "strength": "DIRECT",
+      "valid_from": "1999-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html"
+      ]
+    },
+    {
+      "id": "gbp-eurgbp",
+      "origin": {
+        "kind": "currency",
+        "key": "GBP"
+      },
+      "target": {
+        "kind": "instrument",
+        "key": "fx:ecb:reference:EUR/GBP"
+      },
+      "strength": "DIRECT",
+      "valid_from": "1999-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html"
+      ]
+    },
+    {
+      "id": "cad-eurcad",
+      "origin": {
+        "kind": "currency",
+        "key": "CAD"
+      },
+      "target": {
+        "kind": "instrument",
+        "key": "fx:ecb:reference:EUR/CAD"
+      },
+      "strength": "DIRECT",
+      "valid_from": "1999-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html"
+      ]
+    },
+    {
+      "id": "xom-energy",
+      "origin": {
+        "kind": "organization",
+        "key": "org:exxonmobil"
+      },
+      "target": {
+        "kind": "sector",
+        "key": "energy"
+      },
+      "strength": "DIRECT",
+      "valid_from": "2024-12-31",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.sec.gov/Archives/edgar/data/34088/000003408825000010/xom-20241231.htm"
+      ]
+    },
+    {
+      "id": "xom-listed",
+      "origin": {
+        "kind": "organization",
+        "key": "org:exxonmobil"
+      },
+      "target": {
+        "kind": "instrument",
+        "key": "equity:xnys:XOM"
+      },
+      "strength": "DIRECT",
+      "valid_from": "2024-12-31",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.sec.gov/Archives/edgar/data/34088/000003408825000010/xom-20241231.htm"
+      ]
+    },
+    {
+      "id": "oil-canada",
+      "origin": {
+        "kind": "commodity",
+        "key": "crude-oil"
+      },
+      "target": {
+        "kind": "country",
+        "key": "CAN"
+      },
+      "strength": "INDIRECT",
+      "valid_from": "2026-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.cer-rec.gc.ca/en/data-analysis/canada-energy-future/2026/analysis-energy-security-and-trade-diversification/"
+      ]
+    },
+    {
+      "id": "oil-cad",
+      "origin": {
+        "kind": "commodity",
+        "key": "crude-oil"
+      },
+      "target": {
+        "kind": "currency",
+        "key": "CAD"
+      },
+      "strength": "UNCERTAIN",
+      "valid_from": "2026-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.cer-rec.gc.ca/en/data-analysis/canada-energy-future/2026/analysis-energy-security-and-trade-diversification/"
+      ]
+    },
+    {
+      "id": "oil-xom",
+      "origin": {
+        "kind": "commodity",
+        "key": "crude-oil"
+      },
+      "target": {
+        "kind": "organization",
+        "key": "org:exxonmobil"
+      },
+      "strength": "INDIRECT",
+      "valid_from": "2024-12-31",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.sec.gov/Archives/edgar/data/34088/000003408825000010/xom-20241231.htm"
+      ]
+    },
+    {
+      "id": "policy-fx",
+      "origin": {
+        "kind": "category",
+        "key": "monetary-policy-decision"
+      },
+      "target": {
+        "kind": "market_class",
+        "key": "forex"
+      },
+      "strength": "INDIRECT",
+      "valid_from": "1999-01-01",
+      "known_at": "2026-12-18T12:20:43+00:00",
+      "evidence": [
+        "https://www.federalreserve.gov/faqs/economy_12763.htm"
+      ]
+    }
+  ],
+  "aliases": [
+    {
+      "channel": "gkg-country",
+      "value": "US",
+      "entity": {
+        "kind": "country",
+        "key": "USA"
+      }
+    },
+    {
+      "channel": "gkg-country",
+      "value": "UK",
+      "entity": {
+        "kind": "country",
+        "key": "GBR"
+      }
+    },
+    {
+      "channel": "gkg-institution",
+      "value": "federal reserve",
+      "entity": {
+        "kind": "central_bank",
+        "key": "org:federal-reserve"
+      }
+    },
+    {
+      "channel": "gkg-institution",
+      "value": "federal reserve system",
+      "entity": {
+        "kind": "central_bank",
+        "key": "org:federal-reserve"
+      }
+    },
+    {
+      "channel": "gkg-institution",
+      "value": "bank of england",
+      "entity": {
+        "kind": "central_bank",
+        "key": "org:bank-of-england"
+      }
+    },
+    {
+      "channel": "gkg-institution",
+      "value": "european central bank",
+      "entity": {
+        "kind": "central_bank",
+        "key": "org:ecb"
+      }
+    }
+  ],
+  "enrichment_themes": [
+    "ECON_INFLATION",
+    "WB_442_INFLATION",
+    "WB_444_MONETARY_POLICY"
+  ]
+}

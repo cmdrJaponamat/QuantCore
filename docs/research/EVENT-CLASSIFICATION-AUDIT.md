@@ -1,6 +1,6 @@
 # Event Classification Audit & GKG Enrichment
 
-**Статус — REVIEW.** [Deterministic Event Processor](DETERMINISTIC-EVENT-PROCESSOR.md)
+**Статус — DONE (аудит принят).** [Deterministic Event Processor](DETERMINISTIC-EVENT-PROCESSOR.md)
 принят технически. Качество сортировки оценивается отдельно.
 Архитектурная основа — [ADR-066](../decisions/ADR-066-event-driven-multi-model.md).
 
@@ -149,3 +149,5 @@ Event→Mention, второй разметчик и проверка алиас�
 разрешённой истории, GKG после отбора и на контроле LOW/UNKNOWN.
 Массовый импорт GKG и автоматические повышения в рабочем обработчике
 не открыты. Источники с TTL без управляемой очистки остаются закрыты.
+
+Продолжение — [Event Relevance & Entity Mapping](EVENT-ENTITY-MAPPING.md).

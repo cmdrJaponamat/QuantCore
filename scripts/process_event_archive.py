@@ -16,6 +16,8 @@ import duckdb
 
 from quantcore.adapters.gdelt_pilot import ATTRIBUTION
 from quantcore.core.enums import DataPermission
+from quantcore.research.entity_mapping import EntityCatalog, EntityMapper
+from quantcore.research.entity_profile_mapping import apply_mapping
 from quantcore.research.event_archive import ARCHIVE_POLICY, checksum, publish, write_json
 from quantcore.research.event_processor import PROFILE_VERSION, Rules, build_profiles
 
@@ -93,7 +95,15 @@ def gdelt_relation(db, paths, start, end):
     )
 
 
-def process(root: Path, output: Path, plan_path: Path, start: date, end: date):
+def process(
+    root: Path,
+    output: Path,
+    plan_path: Path,
+    start: date,
+    end: date,
+    *,
+    entity_catalog: Path | None = None,
+):
     root, output = root.resolve(), output.resolve()
     if not date(2010, 1, 1) <= start <= end <= date(2022, 12, 31):
         raise ValueError("EVENT_DATE_OUTSIDE_ARCHIVE")
@@ -106,6 +116,8 @@ def process(root: Path, output: Path, plan_path: Path, start: date, end: date):
         raise ValueError("EVENT_PRIVATE_NEW_OUTPUT_REQUIRED")
     plan = plan_path.read_bytes()
     rules = Rules.model_validate_json(plan)
+    catalog_body = entity_catalog.read_bytes() if entity_catalog is not None else None
+    catalog = EntityCatalog.model_validate_json(catalog_body) if catalog_body is not None else None
     inputs = tuple(source_parts(root, start, end))
     if not inputs:
         raise ValueError("EVENT_NO_VERIFIED_INPUT")
@@ -123,6 +135,8 @@ def process(root: Path, output: Path, plan_path: Path, start: date, end: date):
         db.execute("SET max_temp_directory_size='2GiB'")
         gdelt_relation(db, [p for p, _ in inputs], start, end)
         build_profiles(db, rules, cutoff, POLICIES, now)
+        if catalog:
+            apply_mapping(db, EntityMapper(catalog), cutoff)
         dest = Path(tmp) / "publish"
         dest.mkdir(mode=0o700)
         manifest = {
@@ -137,6 +151,12 @@ def process(root: Path, output: Path, plan_path: Path, start: date, end: date):
             "sources": [r for _, r in inputs],
             "artifacts": {},
         }
+        if catalog:
+            manifest["entity_catalog"] = {
+                "version": catalog.version,
+                "sha256": sha256(catalog_body).hexdigest(),
+                "applied": catalog.released_at <= cutoff,
+            }
         for table, order in TABLES.items():
             path = dest / f"{table}.parquet"
             db.execute(
@@ -177,10 +197,22 @@ def main():
     parser.add_argument("--archive", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--rules", required=True, type=Path)
+    parser.add_argument("--entity-catalog", type=Path)
     parser.add_argument("--start", required=True, type=date.fromisoformat)
     parser.add_argument("--end", required=True, type=date.fromisoformat)
     args = parser.parse_args()
-    print(json.dumps(process(args.archive, args.output, args.rules, args.start, args.end)))
+    print(
+        json.dumps(
+            process(
+                args.archive,
+                args.output,
+                args.rules,
+                args.start,
+                args.end,
+                entity_catalog=args.entity_catalog,
+            )
+        )
+    )
 
 
 if __name__ == "__main__":
