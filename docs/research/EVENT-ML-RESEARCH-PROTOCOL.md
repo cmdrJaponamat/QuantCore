@@ -1,6 +1,6 @@
 # Событийный контракт и план сравнительных экспериментов
 
-**Статус — REVIEW.** [ADR-066](../decisions/ADR-066-event-driven-multi-model.md).
+**Статус — DONE.** [ADR-066](../decisions/ADR-066-event-driven-multi-model.md).
 Далее предложен логический контракт. Пилот GDELT хранит только подмножество.
 
 ## Контракт Event v1

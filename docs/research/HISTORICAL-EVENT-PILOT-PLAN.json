@@ -1,0 +1,21 @@
+{
+  "month": "2022-06",
+  "daily_projection": true,
+  "paired_utc_hours": [0, 6, 12, 18],
+  "max_requests_per_second": 2,
+  "max_wire_mib": 512,
+  "max_sqlite_mib": 2048,
+  "min_free_mib": 4096,
+  "max_runtime_seconds": 1200,
+  "max_consecutive_failures": 3,
+  "markets": {
+    "EUR/USD": ["EUR", "USA"],
+    "EUR/GBP": ["EUR", "GBR"],
+    "EUR/JPY": ["EUR", "JPN"],
+    "EUR/CHF": ["EUR", "CHE"],
+    "EUR/AUD": ["EUR", "AUS"],
+    "EUR/CAD": ["EUR", "CAN"],
+    "EUR/NZD": ["EUR", "NZL"],
+    "EUR/SEK": ["EUR", "SWE"]
+  }
+}

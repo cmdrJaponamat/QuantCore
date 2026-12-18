@@ -1,6 +1,6 @@
 # ADR-066 — Событийная многоуровневая архитектура прогнозов
 
-**Статус — REVIEW · 18.12.2026.** Развивает [ADR-016](ADR-016-cross-market-event-research.md)
+**Статус — DONE · 18.12.2026.** Развивает [ADR-016](ADR-016-cross-market-event-research.md)
 и [ADR-024](ADR-024-ml-first-roadmap.md). Владелец принял
 [ML Experiment II](../research/ML-EXPERIMENT-II-RESULTS.md) как exploratory.
 Результаты по размеру движения мотивируют независимую проверку.
@@ -89,3 +89,5 @@ Workspace (TASK-063) отложен операционным решением, �
 
 [Контракт, эксперименты A–D и предложения по дорожной карте](../research/EVENT-ML-RESEARCH-PROTOCOL.md)
 · [Источники и пилот](../research/EVENT-SOURCES-PILOT.md)
+
+[Месячный исторический пилот и расширение рынков](../research/HISTORICAL-EVENT-EXPANSION.md) — REVIEW.
