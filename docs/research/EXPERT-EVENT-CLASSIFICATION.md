@@ -1,6 +1,6 @@
 # Expert Event Classification Research — EUR/USD
 
-**REVIEW · 18.12.2026 · исследовательский этап TASK-054.**
+**DONE · 18.12.2026 · исследовательский этап TASK-054.**
 Раздел Event Analysis [ADR-066](../decisions/ADR-066-event-driven-multi-model.md).
 Оценивалась пригодность событий для последующего разбора. Изменения
 рабочей сортировки не рекомендованы. Из 300 проверочных событий
