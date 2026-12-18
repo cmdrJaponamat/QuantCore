@@ -1,25 +1,30 @@
 """Receipt-time ECB reference snapshots, isolated from retrospective history."""
 
-import csv
 import hashlib
-import io
 import json
 import os
 import sqlite3
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import httpx
 
+from quantcore.adapters.ecb_exr import (
+    CSV_HEADERS,
+    MAX_RESPONSE,
+    MAX_STAGING,
+    URL,
+    csv_body,
+    parse_exr,
+)
+from quantcore.adapters.ecb_exr import CURRENCIES as CURRENCIES
+from quantcore.core.artifacts import file_sha256
 from quantcore.core.enums import DataPermission, VerificationStatus
 from quantcore.core.execution import before_request, checkpoint
 from quantcore.core.models import DataUsagePolicy
 from quantcore.storage.policy import StoragePermission, authorize
 
-CURRENCIES = ("USD", "GBP", "JPY", "CHF", "AUD", "CAD", "NZD", "SEK")
-URL = "https://data-api.ecb.europa.eu/service/data/EXR/D." + "+".join(CURRENCIES) + ".EUR.SP00.A"
 POLICY = DataUsagePolicy(
     usage_policy_id="ecb-own-exr-prospective-20261217-v1",
     source_id="ecb:exr",
@@ -41,68 +46,17 @@ POLICY = DataUsagePolicy(
     ml_training_allowed=DataPermission.ALLOWED,
     attribution_required=True,
 )
-MAX_RESPONSE = 2 * 1024**2
-MAX_STAGING = 500 * 1024**2
 
 
 def parse_response(
     raw: bytes, start: date, end: date
 ) -> tuple[tuple[str, str, str | None, str], ...]:
-    reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
-    required = {
-        "KEY",
-        "FREQ",
-        "CURRENCY",
-        "CURRENCY_DENOM",
-        "EXR_TYPE",
-        "EXR_SUFFIX",
-        "TIME_PERIOD",
-        "OBS_VALUE",
-        "OBS_STATUS",
-        "SOURCE_AGENCY",
-    }
-    if not required <= set(reader.fieldnames or ()):
-        raise ValueError("unexpected_ecb_schema")
-    rows = []
-    seen = set()
-    for row in reader:
-        currency = row["CURRENCY"]
-        day = date.fromisoformat(row["TIME_PERIOD"])
-        if (
-            currency not in CURRENCIES
-            or row["KEY"] != f"EXR.D.{currency}.EUR.SP00.A"
-            or row["FREQ"] != "D"
-            or row["CURRENCY_DENOM"] != "EUR"
-            or row["EXR_TYPE"] != "SP00"
-            or row["EXR_SUFFIX"] != "A"
-            or row["SOURCE_AGENCY"] != "4F0"
-            or not start <= day <= end
-        ):
-            raise ValueError("unexpected_ecb_series")
-        if (currency, day) in seen:
-            raise ValueError("duplicate_observation")
-        seen.add((currency, day))
-        value = None
-        if row["OBS_VALUE"]:
-            try:
-                value = Decimal(row["OBS_VALUE"])
-            except InvalidOperation as exc:
-                raise ValueError("invalid_rate") from exc
-            if not value.is_finite() or value <= 0:
-                raise ValueError("invalid_rate")
-        if (row["OBS_STATUS"] == "A") != (value is not None) or row["OBS_STATUS"] not in {"A", "H"}:
-            raise ValueError("unexpected_status")
-        rows.append(
-            (
-                currency,
-                day.isoformat(),
-                str(value) if value is not None else None,
-                row["OBS_STATUS"],
-            )
-        )
-    if {row[0] for row in rows} != set(CURRENCIES):
-        raise ValueError("missing_currency")
-    return tuple(rows)
+    return parse_exr(
+        raw,
+        lambda day: start <= day <= end,
+        series_error="unexpected_ecb_series",
+        status_error="unexpected_status",
+    )
 
 
 class ProspectiveECBStore:
@@ -181,7 +135,7 @@ class ProspectiveECBStore:
         filename = f"{digest}.csv"
         path = self.raw_root / filename
         if path.exists():
-            if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            if file_sha256(path) != digest:
                 raise ValueError("corrupt_raw_snapshot")
         else:
             used = sum(p.stat().st_size for p in self.root.rglob("*") if p.is_file())
@@ -196,12 +150,13 @@ class ProspectiveECBStore:
                 try:
                     os.link(temporary, path)
                 except FileExistsError:
-                    if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                    if file_sha256(path) != digest:
                         raise ValueError("corrupt_raw_snapshot") from None
             finally:
                 temporary.unlink(missing_ok=True)
         stamp = received_at.astimezone(UTC).isoformat()
         saved = duplicates = revisions = 0
+        params_json = json.dumps(params, sort_keys=True)
         with self.db:
             self.db.execute(
                 "INSERT OR IGNORE INTO snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -210,7 +165,7 @@ class ProspectiveECBStore:
                     stamp,
                     http_date,
                     URL,
-                    json.dumps(params, sort_keys=True),
+                    params_json,
                     filename,
                     POLICY.usage_policy_id,
                     "PROSPECTIVE_RECEIPT",
@@ -223,7 +178,7 @@ class ProspectiveECBStore:
                     digest,
                     stamp,
                     http_date,
-                    json.dumps(params, sort_keys=True),
+                    params_json,
                 ),
             )
             for currency, day, value, status in rows:
@@ -259,13 +214,8 @@ def capture_once(
     }
     checkpoint()
     before_request("ecb-exr")
-    response = fetch(
-        URL, params=params, headers={"Accept": "text/csv", "Connection": "close"}, timeout=30
-    )
-    response.raise_for_status()
-    if response.headers.get("content-type", "").split(";")[0] != "text/csv":
-        raise ValueError("unexpected_content_type")
-    raw = response.content
+    response = fetch(URL, params=params, headers=CSV_HEADERS.copy(), timeout=30)
+    raw = csv_body(response)
     received_at = clock().astimezone(UTC)
     if not raw or len(raw) > MAX_RESPONSE:
         raise ValueError("response_budget_exceeded")

@@ -1,72 +1,34 @@
 """Append-only capture of current ECB responses for future prospective observation."""
 
 import argparse
-import csv
 import hashlib
-import io
 import json
-import time
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import httpx
-from acquire_ecb_history import CURRENCIES, MAX_STAGING, POLICY, URL
+from acquire_ecb_history import POLICY
 
-MAX_RESPONSE = 2 * 1024**2
+from quantcore.adapters.ecb_exr import (
+    CSV_HEADERS,
+    MAX_RESPONSE,
+    MAX_STAGING,
+    URL,
+    download_csv,
+    parse_exr,
+)
 
 
 def validate_capture(raw: bytes, start: date, end: date) -> int:
-    reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
-    required = {
-        "KEY",
-        "FREQ",
-        "CURRENCY",
-        "CURRENCY_DENOM",
-        "EXR_TYPE",
-        "EXR_SUFFIX",
-        "TIME_PERIOD",
-        "OBS_VALUE",
-        "OBS_STATUS",
-        "SOURCE_AGENCY",
-    }
-    if not required <= set(reader.fieldnames or ()):
-        raise ValueError("unexpected_ecb_schema")
-    seen = set()
-    for row in reader:
-        currency = row["CURRENCY"]
-        day = date.fromisoformat(row["TIME_PERIOD"])
-        if (
-            currency not in CURRENCIES
-            or row["KEY"] != f"EXR.D.{currency}.EUR.SP00.A"
-            or row["FREQ"] != "D"
-            or row["CURRENCY_DENOM"] != "EUR"
-            or row["EXR_TYPE"] != "SP00"
-            or row["EXR_SUFFIX"] != "A"
-            or row["SOURCE_AGENCY"] != "4F0"
-            or not start <= day <= end
-        ):
-            raise ValueError("unexpected_series_or_direction")
-        if (currency, day) in seen:
-            raise ValueError("duplicate_observation")
-        seen.add((currency, day))
-        if row["OBS_VALUE"]:
-            try:
-                value = Decimal(row["OBS_VALUE"])
-            except InvalidOperation as exc:
-                raise ValueError("invalid_rate") from exc
-            if not value.is_finite() or value <= 0:
-                raise ValueError("invalid_rate")
-        if (row["OBS_STATUS"] == "A") != bool(row["OBS_VALUE"]) or row["OBS_STATUS"] not in {
-            "A",
-            "H",
-        }:
-            raise ValueError("unexpected_observation_status")
-    if not seen:
-        raise ValueError("empty_snapshot")
-    if {currency for currency, _ in seen} != set(CURRENCIES):
-        raise ValueError("missing_currency")
-    return len(seen)
+    return len(
+        parse_exr(
+            raw,
+            lambda day: start <= day <= end,
+            series_error="unexpected_series_or_direction",
+            status_error="unexpected_observation_status",
+            empty_error="empty_snapshot",
+        )
+    )
 
 
 def capture(output: Path, *, now: datetime | None = None) -> dict:
@@ -83,24 +45,10 @@ def capture(output: Path, *, now: datetime | None = None) -> dict:
         "startPeriod": (clock.date() - timedelta(days=7)).isoformat(),
         "endPeriod": clock.date().isoformat(),
     }
-    for attempt in range(3):
-        try:
-            response = httpx.get(
-                URL,
-                params=params,
-                headers={"Accept": "text/csv", "Connection": "close"},
-                timeout=30,
-            )
-            response.raise_for_status()
-            if response.headers.get("content-type", "").split(";")[0] != "text/csv":
-                raise ValueError("unexpected_content_type")
-            raw = response.content
-            received = datetime.now(UTC)
-            break
-        except (httpx.RequestError, httpx.HTTPStatusError):
-            if attempt == 2:
-                raise
-            time.sleep(2 * (attempt + 1))
+    raw, response = download_csv(
+        lambda: httpx.get(URL, params=params, headers=CSV_HEADERS.copy(), timeout=30)
+    )
+    received = datetime.now(UTC)
     if not raw or len(raw) > MAX_RESPONSE:
         raise ValueError("response_budget_exceeded")
     rows = validate_capture(

@@ -1,88 +1,35 @@
 """Acquire immutable annual ECB EXR snapshots into local retrospective storage."""
 
 import argparse
-import csv
 import hashlib
-import io
 import json
 import resource
 import time
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import duckdb
 import httpx
 
-CURRENCIES = ("USD", "GBP", "JPY", "CHF", "AUD", "CAD", "NZD", "SEK")
-URL = "https://data-api.ecb.europa.eu/service/data/EXR/D." + "+".join(CURRENCIES) + ".EUR.SP00.A"
-POLICY = "ecb-own-exr-retrospective-20261217-v1"
+from quantcore.adapters.ecb_exr import CSV_HEADERS, MAX_STAGING, URL, download_csv, parse_exr
+from quantcore.adapters.ecb_exr import CURRENCIES as CURRENCIES
+from quantcore.adapters.ecb_exr import RETROSPECTIVE_POLICY_ID as POLICY
+
 MAX_NETWORK = 1024**3
-MAX_STAGING = 500 * 1024**2
 MAX_YEAR = 5 * 1024**2
 
 
 def parse_year(raw: bytes, year: int, digest: str) -> list[tuple]:
-    reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
-    required = {
-        "KEY",
-        "FREQ",
-        "CURRENCY",
-        "CURRENCY_DENOM",
-        "EXR_TYPE",
-        "EXR_SUFFIX",
-        "TIME_PERIOD",
-        "OBS_VALUE",
-        "OBS_STATUS",
-        "SOURCE_AGENCY",
-    }
-    if not required <= set(reader.fieldnames or ()):
-        raise ValueError("unexpected_ecb_schema")
-    rows = []
-    seen = set()
-    for row in reader:
-        currency = row["CURRENCY"]
-        day = date.fromisoformat(row["TIME_PERIOD"])
-        if (
-            row["KEY"] != f"EXR.D.{currency}.EUR.SP00.A"
-            or currency not in CURRENCIES
-            or row["FREQ"] != "D"
-            or row["CURRENCY_DENOM"] != "EUR"
-            or row["EXR_TYPE"] != "SP00"
-            or row["EXR_SUFFIX"] != "A"
-            or row["SOURCE_AGENCY"] != "4F0"
-            or day.year != year
-        ):
-            raise ValueError("unexpected_series_or_direction")
-        if (currency, day) in seen:
-            raise ValueError("duplicate_observation")
-        seen.add((currency, day))
-        value = None
-        if row["OBS_VALUE"]:
-            try:
-                value = Decimal(row["OBS_VALUE"])
-            except (InvalidOperation, TypeError) as exc:
-                raise ValueError("invalid_rate") from exc
-            if not value.is_finite() or value <= 0:
-                raise ValueError("invalid_rate")
-        if (row["OBS_STATUS"] == "A") != (value is not None) or row["OBS_STATUS"] not in {"A", "H"}:
-            raise ValueError("unexpected_observation_status")
-        rows.append(
-            (
-                row["KEY"],
-                currency,
-                day.isoformat(),
-                str(value) if value is not None else None,
-                row["OBS_STATUS"],
-                row["SOURCE_AGENCY"],
-                digest,
-                POLICY,
-            )
+    return [
+        (f"EXR.D.{currency}.EUR.SP00.A", currency, day, value, status, "4F0", digest, POLICY)
+        for currency, day, value, status in parse_exr(
+            raw,
+            lambda day: day.year == year,
+            series_error="unexpected_series_or_direction",
+            status_error="unexpected_observation_status",
         )
-    if {r[1] for r in rows} != set(CURRENCIES):
-        raise ValueError("missing_currency")
-    return rows
+    ]
 
 
 def acquire(output: Path, *, offline: bool = False, first: int = 2010, last: int = 2025) -> dict:
@@ -117,44 +64,36 @@ def acquire(output: Path, *, offline: bool = False, first: int = 2010, last: int
     network_bytes = 0
     download_seconds = 0.0
     parse_seconds = 0.0
-    with httpx.Client(timeout=30, headers={"Accept": "text/csv", "Connection": "close"}) as client:
+    with httpx.Client(timeout=30, headers=CSV_HEADERS) as client:
         for year in range(first, last + 1):
             path = output / f"ecb-exr-{year}.csv"
             params = {"startPeriod": f"{year}-01-01", "endPeriod": f"{year}-12-31"}
             mark = time.monotonic()
-            if path.exists():
+            cached = path.exists()
+            if cached:
                 raw = path.read_bytes()
+                digest = hashlib.sha256(raw).hexdigest()
                 record = manifest["years"].get(str(year))
                 if (
                     record is None
                     or record.get("url") != URL
                     or record.get("params") != params
-                    or hashlib.sha256(raw).hexdigest() != record["sha256"]
+                    or digest != record["sha256"]
                 ):
                     raise ValueError("untracked_or_modified_snapshot")
             elif offline:
                 raise FileNotFoundError(path)
             else:
-                for attempt in range(3):
-                    try:
-                        response = client.get(URL, params=params)
-                        response.raise_for_status()
-                        if response.headers.get("content-type", "").split(";")[0] != "text/csv":
-                            raise ValueError("unexpected_content_type")
-                        raw = response.content
-                        received_at = datetime.now(UTC).isoformat()
-                        http_date = response.headers.get("date")
-                        break
-                    except (httpx.RequestError, httpx.HTTPStatusError):
-                        if attempt == 2:
-                            raise
-                        time.sleep(2 * (attempt + 1))
+                raw, response = download_csv(lambda: client.get(URL, params=params))
+                received_at = datetime.now(UTC).isoformat()
+                http_date = response.headers.get("date")
                 network_bytes += len(raw)
                 if network_bytes > MAX_NETWORK:
                     raise ValueError("network_budget_exceeded")
             if not raw or len(raw) > MAX_YEAR:
                 raise ValueError("annual_raw_budget_exceeded")
-            digest = hashlib.sha256(raw).hexdigest()
+            if not cached:
+                digest = hashlib.sha256(raw).hexdigest()
             download_seconds += time.monotonic() - mark
             mark = time.monotonic()
             rows = parse_year(raw, year, digest)

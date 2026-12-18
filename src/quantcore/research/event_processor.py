@@ -6,8 +6,8 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
+from quantcore.core.artifacts import file_sha256
 from quantcore.core.models import DataUsagePolicy, DomainModel, Id, Instant
-from quantcore.research.event_archive import checksum
 from quantcore.storage.base import StoragePolicyError
 from quantcore.storage.policy import StoragePermission, authorize
 
@@ -181,7 +181,7 @@ def query_research(
     if manifest.get("version") not in READABLE_PROFILE_VERSIONS or not manifest.get("policies"):
         raise ValueError("EVENT_INVALID_MANIFEST")
     paths = [directory / f"{name}.parquet" for name in files]
-    if any(checksum(p) != manifest["artifacts"][p.name] for p in paths):
+    if any(file_sha256(p) != manifest["artifacts"][p.name] for p in paths):
         raise ValueError("EVENT_ARTIFACT_INTEGRITY")
     for key in manifest["policies"]:
         if key not in policies:

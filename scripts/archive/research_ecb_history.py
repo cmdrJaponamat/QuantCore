@@ -15,12 +15,12 @@ from pathlib import Path
 
 import duckdb
 
+from quantcore.adapters.ecb_exr import RETROSPECTIVE_POLICY_ID as POLICY
 from quantcore.research.analysis import analyze
 from quantcore.research.features import FeatureConfig, compute_features
 from quantcore.research.models import PriceObservation, PriceSeries, ResearchPlan, SeriesSpec
 
 HOLDOUT = date(2023, 1, 1)
-POLICY = "ecb-own-exr-retrospective-20261217-v1"
 
 
 def research(output: Path) -> dict:

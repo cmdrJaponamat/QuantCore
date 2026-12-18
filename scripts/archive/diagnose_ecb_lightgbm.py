@@ -10,21 +10,16 @@ from statistics import median
 
 import numpy as np
 
+from quantcore.core.artifacts import read_verified_bytes
 from quantcore.research.baselines import HORIZONS
 from quantcore.research.validation import Prediction, load_dataset
 
 
-def _digest(data: bytes) -> str:
-    return sha256(data).hexdigest()
-
-
 def _artifact(root: Path, manifest: dict, name: str) -> bytes:
     info = manifest["artifacts"][name]
-    with (root / name).open("rb") as stream:
-        raw = stream.read(info["bytes"] + 1)
-    if len(raw) != info["bytes"] or _digest(raw) != info["sha256"]:
-        raise ValueError(f"experiment_artifact_mismatch:{name}")
-    return raw
+    return read_verified_bytes(
+        root / name, info["bytes"], info["sha256"], error=f"experiment_artifact_mismatch:{name}"
+    )
 
 
 def _correlation(left: np.ndarray, right: np.ndarray) -> float | None:
@@ -73,7 +68,7 @@ def _feature_profile(rows, names: tuple[str, ...]) -> dict:
 
 def diagnose(dataset_root: Path, experiment_root: Path, manifest_sha256: str) -> dict:
     raw = (experiment_root / "manifest.json").read_bytes()
-    if _digest(raw) != manifest_sha256:
+    if sha256(raw).hexdigest() != manifest_sha256:
         raise ValueError("unexpected_experiment_manifest")
     manifest = json.loads(raw)
     report = json.loads(_artifact(experiment_root, manifest, "report.json"))

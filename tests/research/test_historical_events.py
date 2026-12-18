@@ -6,6 +6,7 @@ from zipfile import ZipFile
 
 import pytest
 
+from quantcore.core.artifacts import checked_zip_member
 from quantcore.research.event_windows import (
     CalendarRevision,
     DailyReturn,
@@ -74,6 +75,23 @@ def test_archive_rejects_unexpected_member():
         archive.writestr("../bad.tsv", "one\ttwo\n")
     with pytest.raises(ValueError, match="ARCHIVE_SCHEMA"):
         tuple(archive_lines(output.getvalue(), "expected.tsv"))
+
+
+def test_shared_zip_admission_preserves_member_name_and_size_constraints():
+    output = BytesIO()
+    with ZipFile(output, "w") as archive:
+        archive.writestr("EVENTS.TSV", "one\ttwo\n")
+    with ZipFile(output) as archive:
+        with pytest.raises(ValueError, match="^STRICT$"):
+            checked_zip_member(archive, "events.tsv", 8, error="STRICT")
+        entry = checked_zip_member(archive, "events.tsv", 8, error="LIMIT", ignore_case=True)
+        assert entry.file_size == 8
+        with pytest.raises(ValueError, match="^LIMIT$"):
+            checked_zip_member(archive, "events.tsv", 7, error="LIMIT", ignore_case=True)
+    with ZipFile(output, "a") as archive:
+        archive.writestr("extra.tsv", "")
+    with ZipFile(output) as archive, pytest.raises(ValueError, match="^SINGLE$"):
+        checked_zip_member(archive, "events.tsv", 8, error="SINGLE", ignore_case=True)
 
 
 def test_calendar_versions_do_not_backdate_local_availability():

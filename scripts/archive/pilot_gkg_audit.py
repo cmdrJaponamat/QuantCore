@@ -14,6 +14,7 @@ from zipfile import ZipFile
 import httpx
 
 from quantcore.adapters.gdelt_pilot import ATTRIBUTION, BASE_URL, POLICY
+from quantcore.core.artifacts import checked_zip_member
 from quantcore.core.enums import DataPermission
 from quantcore.research.event_archive import publish, write_json
 from quantcore.research.event_processor import check_policy
@@ -43,6 +44,7 @@ def fetch(client, member, scratch, budget):
     if budget <= 0:
         raise ValueError("GKG_PILOT_WIRE_BUDGET")
     path = scratch / member
+    limit = min(budget, 12 * MIB)
     written = 0
     digest = sha256()
     time.sleep(0.55)
@@ -50,7 +52,7 @@ def fetch(client, member, scratch, budget):
         res.raise_for_status()
         for data in res.iter_raw(65536):
             written += len(data)
-            if written > min(budget, 12 * MIB):
+            if written > limit:
                 raise ValueError("GKG_PILOT_WIRE_BUDGET")
             digest.update(data)
             file.write(data)
@@ -59,14 +61,10 @@ def fetch(client, member, scratch, budget):
 
 def rows(path, member):
     with ZipFile(path) as archive:
-        files = archive.infolist()
-        if (
-            len(files) != 1
-            or files[0].filename.lower() != member.lower()
-            or files[0].file_size > 96 * MIB
-        ):
-            raise ValueError("GKG_PILOT_ARCHIVE_SCHEMA")
-        with archive.open(files[0]) as stream:
+        entry = checked_zip_member(
+            archive, member, 96 * MIB, error="GKG_PILOT_ARCHIVE_SCHEMA", ignore_case=True
+        )
+        with archive.open(entry) as stream:
             for index, blob in enumerate(stream):
                 if index >= 60000 or len(blob) > MIB:
                     raise ValueError("GKG_PILOT_ROW_BUDGET")

@@ -9,6 +9,7 @@ from typing import NamedTuple
 from zipfile import ZipFile
 
 from quantcore.adapters.gdelt_pilot import SLOT_FORMAT
+from quantcore.core.artifacts import checked_zip_member
 
 MAX_EXPANDED = 160 * 1024**2
 TAXONOMY = "cameo-root-research-v1"
@@ -149,15 +150,9 @@ def parse_mention(fields: list[str]) -> MentionRow:
 
 def archive_lines(body: bytes, member: str) -> Iterator[list[str]]:
     with ZipFile(BytesIO(body)) as archive:
-        entries = archive.infolist()
-        if (
-            len(entries) != 1
-            or entries[0].filename != member
-            or entries[0].file_size > MAX_EXPANDED
-        ):
-            raise ValueError("GDELT_ARCHIVE_SCHEMA")
+        entry = checked_zip_member(archive, member, MAX_EXPANDED, error="GDELT_ARCHIVE_SCHEMA")
         # No files extracted; encoded fields are used only for the allowlisted projection.
-        with archive.open(entries[0]) as blob, TextIOWrapper(blob, encoding="utf-8") as lines:
+        with archive.open(entry) as blob, TextIOWrapper(blob, encoding="utf-8") as lines:
             for line in lines:
                 yield line.rstrip("\r\n").split("\t")
 

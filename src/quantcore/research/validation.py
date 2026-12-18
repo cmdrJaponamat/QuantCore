@@ -5,13 +5,14 @@ from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
-from hashlib import sha256
 from pathlib import Path
 from statistics import mean
 from typing import Annotated, Literal
 
 from pydantic import Field, FiniteFloat, StringConstraints
 
+from quantcore.adapters.ecb_exr import CURRENCIES
+from quantcore.core.artifacts import json_sha256, read_verified_bytes
 from quantcore.core.models import DomainModel, Id
 from quantcore.research.baselines import (
     FIRST_FOLD,
@@ -29,7 +30,6 @@ from quantcore.research.baselines import (
 from quantcore.research.training_data import (
     FACTOR,
     MODE,
-    VERSION,
     DatasetConfig,
     Example,
     Transform,
@@ -37,21 +37,11 @@ from quantcore.research.training_data import (
 )
 
 PROTOCOL = "task033-1"
-POLICY = "ecb-own-exr-retrospective-20261217-v1"
-INSTRUMENTS = tuple(
-    f"fx:ecb:reference:EUR/{currency}"
-    for currency in ("AUD", "CAD", "CHF", "GBP", "JPY", "NZD", "SEK", "USD")
-)
+INSTRUMENTS = tuple(f"fx:ecb:reference:EUR/{currency}" for currency in sorted(CURRENCIES))
 ARTIFACTS = ("train.jsonl", "validation.jsonl", "transforms.jsonl")
 type Digest = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 type Scope = Literal["individual", "pooled"]
 type Key = tuple[str, date]
-
-
-def _digest(payload: object) -> str:
-    return sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-    ).hexdigest()
 
 
 class Artifact(DomainModel):
@@ -94,7 +84,7 @@ class Experiment(DomainModel):
 
     @property
     def experiment_id(self) -> str:
-        return _digest({"protocol": PROTOCOL, **self.model_dump(mode="json")})
+        return json_sha256({"protocol": PROTOCOL, **self.model_dump(mode="json")})
 
 
 class Prediction(DomainModel):
@@ -138,10 +128,9 @@ class Batch:
 def _verified_rows[T: DomainModel](
     root: Path, name: str, artifact: Artifact, row_type: type[T]
 ) -> tuple[T, ...]:
-    with (root / name).open("rb") as stream:
-        body = stream.read(artifact.bytes + 1)
-    if len(body) != artifact.bytes or sha256(body).hexdigest() != artifact.sha256:
-        raise ValueError(f"artifact_checksum_mismatch:{name}")
+    body = read_verified_bytes(
+        root / name, artifact.bytes, artifact.sha256, error=f"artifact_checksum_mismatch:{name}"
+    )
     return tuple(row_type.model_validate_json(line) for line in body.splitlines())
 
 
@@ -178,13 +167,9 @@ def load_dataset(root: Path, *, expected_sha256: str) -> Dataset:
     raw["counts"] = manifest.counts
     if (
         expected_sha256 != manifest.dataset_sha256
-        or _digest(raw) != expected_sha256
-        or manifest.version != VERSION
-        or manifest.mode != MODE
-        or manifest.policy_id != POLICY
+        or json_sha256(raw) != expected_sha256
         or set(manifest.artifacts) != set(ARTIFACTS)
-        or tuple(sorted(INSTRUMENTS))
-        != tuple(f"fx:ecb:reference:EUR/{currency}" for currency in manifest.instruments)
+        or manifest.instruments != tuple(sorted(CURRENCIES))
         or manifest.feature_order != (*manifest.config.selected, FACTOR)
         or manifest.feature_definition_id != manifest.config.features.definition_id
         or (manifest.train_start, manifest.validation_start, manifest.holdout_start_excluded)

@@ -12,7 +12,6 @@ from collections import Counter
 from collections.abc import Iterable
 from contextlib import closing
 from datetime import UTC, date, datetime
-from hashlib import file_digest
 from pathlib import Path
 from typing import Annotated, NamedTuple
 from zipfile import ZipFile
@@ -20,6 +19,8 @@ from zipfile import ZipFile
 from pydantic import Field, model_validator
 
 from quantcore.adapters.gdelt_pilot import POLICY
+from quantcore.core.artifacts import checked_zip_member
+from quantcore.core.artifacts import file_sha256 as checksum
 from quantcore.core.enums import DataPermission
 from quantcore.core.models import DomainModel
 from quantcore.research.historical_events import ORG_ASSOCIATIONS, ROOTS, TAXONOMY
@@ -100,11 +101,6 @@ def inventory(year: int, month: int) -> tuple[ArchiveFile, ...]:
         for day in range(1, calendar.monthrange(year, month)[1] + 1)
         for s in (date(year, month, day).strftime("%Y%m%d"),)
     )
-
-
-def checksum(path: Path) -> str:
-    with path.open("rb") as stream:
-        return file_digest(stream, "sha256").hexdigest()
 
 
 def resident_peak() -> int:
@@ -221,17 +217,18 @@ def project_zip(
     rows = kept = 0
     start, end = f"{plan.first_year}0101", f"{plan.last_year}1231"
     with ZipFile(raw) as package:
-        members = package.infolist()
-        if (
-            len(members) != 1
-            or members[0].filename.lower() != archive.member.lower()
-            or members[0].file_size > plan.max_member_expanded_bytes
-            or members[0].file_size + raw.stat().st_size > plan.temporary_bytes * 3 // 4
-        ):
+        member = checked_zip_member(
+            package,
+            archive.member,
+            plan.max_member_expanded_bytes,
+            error="GD_ARCHIVE_ZIP_BUDGET_OR_SCHEMA",
+            ignore_case=True,
+        )
+        if member.file_size + raw.stat().st_size > plan.temporary_bytes * 3 // 4:
             raise ValueError("GD_ARCHIVE_ZIP_BUDGET_OR_SCHEMA")
-        resource_check(workspace, plan, members[0].file_size)
+        resource_check(workspace, plan, member.file_size)
         with (
-            package.open(members[0]) as source,
+            package.open(member) as source,
             output.open("w", newline="", encoding="utf-8") as file,
         ):
             write = csv.writer(file, delimiter="\t", lineterminator="\n").writerow
@@ -255,7 +252,7 @@ def project_zip(
                     resource_check(workspace, plan)
     if rejected and sum(rejected.values()) > rows * plan.max_rejected_fraction:
         raise ValueError(f"GD_ARCHIVE_QUALITY_BUDGET:{dict(rejected)}:{rows}")
-    return rows, kept, members[0].file_size
+    return rows, kept, member.file_size
 
 
 OUTPUT_COLUMNS = """

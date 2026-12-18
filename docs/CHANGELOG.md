@@ -2,7 +2,9 @@
 
 ## В разработке
 
-- Optimization II: Research Code Organization — REVIEW. [Карта проекта](../PROJECT_MAP.md) описывает рабочие скрипты, актуальные исследования, завершённые эксперименты и общие функции.
+- Optimization III: Code Simplification — REVIEW. Объединены проверка CSV и загрузка EXR, проверка ZIP и контроль целостности артефактов. Удалены повторное хеширование ECB и проверки полей манифеста, уже заданных схемой.
+
+- Optimization II: Research Code Organization — DONE. [Карта проекта](../PROJECT_MAP.md) описывает рабочие скрипты, актуальные исследования, завершённые эксперименты и общие функции.
 
 - Принят ADR-067. Optimization I: Context & Documentation — DONE. [Карта проекта](../PROJECT_MAP.md) связывает модули, тесты и авторитетные документы. Правила чтения контекста и Git собраны в AGENTS.md.
 - Принята GDELT Enrichment Final Evaluation. На REVIEW представлен [ADR-067](decisions/ADR-067-universal-event-processing.md) с аудитом Event v1, контрактами компонентов и планом перехода. Изменения ограничены документацией.

@@ -6,9 +6,9 @@ import resource
 import shutil
 import time
 from collections import Counter
-from hashlib import file_digest, sha256
 from pathlib import Path
 
+from quantcore.core.artifacts import file_sha256, json_sha256
 from quantcore.research.baselines import (
     FIRST_FOLD,
     HOLDOUT_START,
@@ -24,6 +24,7 @@ from quantcore.research.training_data import (
     build_examples,
     fit_transforms,
 )
+from quantcore.research.validation import ARTIFACTS
 from scripts.acquire_ecb_history import POLICY
 from scripts.shared.ecb_history import _read_preholdout
 
@@ -71,13 +72,9 @@ def build(root: Path, output: Path, config: DatasetConfig) -> dict:
             for transform in transforms:
                 artifact.write(transform.model_dump_json() + "\n")
         artifacts = {}
-        for name in ("train.jsonl", "validation.jsonl", "transforms.jsonl"):
+        for name in ARTIFACTS:
             path = output / name
-            with path.open("rb") as artifact:
-                artifacts[name] = {
-                    "sha256": file_digest(artifact, "sha256").hexdigest(),
-                    "bytes": path.stat().st_size,
-                }
+            artifacts[name] = {"sha256": file_sha256(path), "bytes": path.stat().st_size}
         manifest = {
             "version": VERSION,
             "mode": MODE,
@@ -100,8 +97,7 @@ def build(root: Path, output: Path, config: DatasetConfig) -> dict:
             "transforms": len(transforms),
             "artifacts": artifacts,
         }
-        payload = json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        manifest["dataset_sha256"] = sha256(payload.encode()).hexdigest()
+        manifest["dataset_sha256"] = json_sha256(manifest)
         (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     except BaseException:
         shutil.rmtree(output)

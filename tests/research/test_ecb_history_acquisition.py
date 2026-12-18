@@ -8,7 +8,11 @@ import json
 from datetime import date
 from pathlib import Path
 
+import httpx
 import pytest
+
+from quantcore.adapters import ecb_exr
+from quantcore.adapters.ecb_prospective import parse_response
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "acquire_ecb_history.py"
 _SPEC = importlib.util.spec_from_file_location("acquire_ecb_history", _SCRIPT)
@@ -111,3 +115,51 @@ def test_prospective_capture_validates_source_before_saving(monkeypatch):
     assert validate_capture(annual_csv(), start, end) == 16
     with pytest.raises(ValueError, match="unexpected_series_or_direction"):
         validate_capture(annual_csv(bad_direction=True), start, end)
+
+
+def test_shared_exr_validation_preserves_contracts(monkeypatch):
+    monkeypatch.syspath_prepend(str(_SCRIPT.parent))
+    from capture_ecb_current import validate_capture
+
+    start, end = date(2010, 1, 4), date(2010, 1, 5)
+    raw = annual_csv()
+    annual = parse_year(raw, 2010, "synthetic")
+    assert tuple(row[1:5] for row in annual) == parse_response(raw, start, end)
+    assert len(annual) == validate_capture(raw, start, end)
+
+    empty = raw.splitlines(keepends=True)[0]
+    with pytest.raises(ValueError, match="^empty_snapshot$"):
+        validate_capture(empty, start, end)
+    with pytest.raises(ValueError, match="^missing_currency$"):
+        parse_year(empty, 2010, "synthetic")
+    with pytest.raises(ValueError, match="^missing_currency$"):
+        parse_response(empty, start, end)
+
+    with pytest.raises(ValueError, match="^unexpected_ecb_series$"):
+        parse_response(raw, start, start)
+    with pytest.raises(ValueError, match="^unexpected_series_or_direction$"):
+        validate_capture(raw, start, start)
+
+
+def test_download_csv_retries_http_errors_but_rejects_non_csv_immediately(monkeypatch):
+    request = httpx.Request("GET", "https://example.test/exr")
+    responses = iter(
+        [
+            httpx.Response(503, request=request),
+            httpx.Response(429, request=request),
+            httpx.Response(
+                200,
+                request=request,
+                headers={"content-type": "text/csv; charset=utf-8"},
+                content=b"csv",
+            ),
+        ]
+    )
+    waits = []
+    monkeypatch.setattr(ecb_exr.time, "sleep", waits.append)
+    raw, receipt = ecb_exr.download_csv(lambda: next(responses))
+    assert (raw, receipt.status_code, waits) == (b"csv", 200, [2, 4])
+    responses = iter([httpx.Response(200, request=request)])
+    with pytest.raises(ValueError, match="^unexpected_content_type$"):
+        ecb_exr.download_csv(lambda: next(responses))
+    assert waits == [2, 4]

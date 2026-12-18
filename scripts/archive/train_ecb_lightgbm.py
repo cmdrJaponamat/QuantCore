@@ -7,10 +7,10 @@ import resource
 import shutil
 import time
 from dataclasses import asdict
-from hashlib import file_digest
 from importlib.metadata import version
 from pathlib import Path
 
+from quantcore.core.artifacts import file_sha256
 from quantcore.research.baselines import HORIZONS
 from quantcore.research.lightgbm_runner import Plan, final_fit, tune
 from quantcore.research.validation import Experiment, evaluate, load_dataset
@@ -20,16 +20,11 @@ def _write(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
-def _sha256(path: Path) -> str:
-    with path.open("rb") as stream:
-        return file_digest(stream, "sha256").hexdigest()
-
-
 def _write_manifest(output: Path, dataset_sha256: str, plan_sha256: str) -> None:
     artifacts = {
         file.relative_to(output).as_posix(): {
             "bytes": file.stat().st_size,
-            "sha256": _sha256(file),
+            "sha256": file_sha256(file),
         }
         for file in sorted(output.rglob("*"))
         if file.is_file()
@@ -109,7 +104,7 @@ def run(root: Path, output: Path, plan: Plan) -> dict:
                     "attribution": dataset.manifest.attribution,
                     "source_snapshot_sha256": dataset.manifest.source_snapshot_sha256,
                     "feature_definition_id": dataset.manifest.feature_definition_id,
-                    "predictions_sha256": _sha256(ledger),
+                    "predictions_sha256": file_sha256(ledger),
                     "libraries": _version_info(),
                     "models": models,
                 },
