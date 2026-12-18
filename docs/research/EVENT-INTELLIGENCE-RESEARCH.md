@@ -1,6 +1,6 @@
 # Event Intelligence & Market Reaction Research
 
-**Статус — REVIEW.** Владелец принял [условия промежуточного этапа](HISTORICAL-EVENT-ARCHIVE.md).
+**Статус — DONE (промежуточный этап).** Владелец принял [условия промежуточного этапа](HISTORICAL-EVENT-ARCHIVE.md).
 Исследование следует [ADR-066](../decisions/ADR-066-event-driven-multi-model.md).
 Источник событий — [The GDELT Project](https://www.gdeltproject.org/).
 Источник курсов — статистика ЕЦБ. Домашний ПК остаётся исследовательским сервером.
@@ -204,3 +204,5 @@ uv run --offline --locked --extra research python scripts/inspect_event_archive.
 запасом. Импорт работает в отдельном сервисе и продолжает с текущего
 пакета до checkpoint 2022. Регулярные сборщики ECB и GDELT активны.
 Готовность архива подтверждает `complete: true` в отчёте инспектора.
+
+Продолжение — [Deterministic Event Processor](DETERMINISTIC-EVENT-PROCESSOR.md).

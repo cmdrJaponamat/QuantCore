@@ -1,0 +1,15 @@
+{
+  "version": "ecb-links-v1",
+  "novelty_days": 28,
+  "control_percent": 5,
+  "instruments": [
+    {"instrument": "fx:ecb:reference:EUR/AUD", "countries": ["AUS"], "currencies": ["AUD"]},
+    {"instrument": "fx:ecb:reference:EUR/CAD", "countries": ["CAN"], "currencies": ["CAD"]},
+    {"instrument": "fx:ecb:reference:EUR/CHF", "countries": ["CHE"], "currencies": ["CHF"]},
+    {"instrument": "fx:ecb:reference:EUR/GBP", "countries": ["GBR"], "currencies": ["GBP"]},
+    {"instrument": "fx:ecb:reference:EUR/JPY", "countries": ["JPN"], "currencies": ["JPY"]},
+    {"instrument": "fx:ecb:reference:EUR/NZD", "countries": ["NZL"], "currencies": ["NZD"]},
+    {"instrument": "fx:ecb:reference:EUR/SEK", "countries": ["SWE"], "currencies": ["SEK"]},
+    {"instrument": "fx:ecb:reference:EUR/USD", "countries": ["USA"], "currencies": ["USD"]}
+  ]
+}
