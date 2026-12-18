@@ -1,0 +1,31 @@
+{
+  "jobs": [
+    {
+      "job_id": "gdelt-events-prospective",
+      "execution": {"kind": "GDELT_CAPTURE", "lag_slots": 1},
+      "schedule": {
+        "interval_seconds": 900,
+        "offset_seconds": 300,
+        "misfire": "LATEST",
+        "misfire_grace_seconds": 900,
+        "expected_update_seconds": 900
+      },
+      "timeout_seconds": 45,
+      "retry": {"max_attempts": 2, "initial_delay_seconds": 60, "max_delay_seconds": 60, "budget_seconds": 180},
+      "provider": "gdelt",
+      "request_limit": 1
+    },
+    {
+      "job_id": "gdelt-events-historical-pilot",
+      "execution": {"kind": "GDELT_CAPTURE"},
+      "timeout_seconds": 45,
+      "retry": {"max_attempts": 1, "initial_delay_seconds": 60, "max_delay_seconds": 60, "budget_seconds": 180},
+      "provider": "gdelt",
+      "request_limit": 1
+    }
+  ],
+  "providers": {"gdelt": {"rate": {"requests": 1, "window_seconds": 60}}},
+  "network_workers": 1,
+  "tick_seconds": 1,
+  "shutdown_timeout_seconds": 30
+}

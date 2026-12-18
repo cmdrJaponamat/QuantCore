@@ -227,7 +227,7 @@ flowchart TD
 
 ## Критический путь First ML MVP
 
-**TASK-036 завершена с отрицательным результатом.** Ни одна конфигурация LightGBM не прошла порог относительно Zero. [ML Experiment Diagnostics](research/ML-EXPERIMENT-DIAGNOSTICS.md) — DONE. [ML Experiment II](research/ML-EXPERIMENT-II-RESULTS.md) — REVIEW, без независимого подтверждения качества. Допуск TASK-038 остаётся закрытым. Исторический H.10 [не допущен к train](research/H10-VALIDATION.md); ECB 2010–2025 пока пригоден только для ретроспективного исследования, а новый перспективный ряд ещё короток. Достоверная историческая оценка требует отдельного PIT-допуска. TASK-029 нужна только для соответствующих баров предложения. [ADR-024](decisions/ADR-024-ml-first-roadmap.md)
+**TASK-036 завершена с отрицательным результатом.** Ни одна конфигурация LightGBM не прошла порог относительно Zero. [ML Experiment Diagnostics](research/ML-EXPERIMENT-DIAGNOSTICS.md) — DONE. [ML Experiment II](research/ML-EXPERIMENT-II-RESULTS.md) — DONE, без независимого подтверждения качества. Допуск TASK-038 остаётся закрытым. Исторический H.10 [не допущен к train](research/H10-VALIDATION.md); ECB 2010–2025 пока пригоден только для ретроспективного исследования, а новый перспективный ряд ещё короток. Достоверная историческая оценка требует отдельного PIT-допуска. TASK-029 нужна только для соответствующих баров предложения. [ADR-024](decisions/ADR-024-ml-first-roadmap.md)
 
 | Порядок | TASK-ID | Критерий готовности |
 | --- | --- | --- |

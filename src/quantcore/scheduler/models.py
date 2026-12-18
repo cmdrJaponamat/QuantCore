@@ -171,8 +171,17 @@ class ECBCaptureJob(DomainModel):
     lookback_days: Annotated[int, Field(ge=1, le=14)] = 7
 
 
+class GDELTCaptureJob(DomainModel):
+    """Bounded research capture of structured GDELT Events v2 fields."""
+
+    kind: Literal["GDELT_CAPTURE"] = "GDELT_CAPTURE"
+    source_id: Literal["gdelt:events-v2"] = "gdelt:events-v2"
+    lag_slots: Annotated[int, Field(ge=1, le=4)] = 1
+
+
 type JobConfig = Annotated[
-    CollectionJob | RetentionJob | BackfillJob | ECBCaptureJob, Field(discriminator="kind")
+    CollectionJob | RetentionJob | BackfillJob | ECBCaptureJob | GDELTCaptureJob,
+    Field(discriminator="kind"),
 ]
 
 
@@ -193,7 +202,7 @@ class JobDefinition(DomainModel):
         source, segment = None, None
         if isinstance(self.execution, CollectionJob):
             source, segment = self.execution.source_id, self.execution.market_segment_id
-        elif isinstance(self.execution, ECBCaptureJob):
+        elif isinstance(self.execution, (ECBCaptureJob, GDELTCaptureJob)):
             source = self.execution.source_id
         elif isinstance(self.execution, BackfillJob):
             market = self.execution.request.market
@@ -214,7 +223,7 @@ class JobDefinition(DomainModel):
     def check_job(self) -> Self:
         market = not isinstance(self.execution, RetentionJob)
         manual = isinstance(self.execution, BackfillJob) or (
-            isinstance(self.execution, ECBCaptureJob) and self.schedule is None
+            isinstance(self.execution, (ECBCaptureJob, GDELTCaptureJob)) and self.schedule is None
         )
         if (
             manual != (self.schedule is None)
@@ -248,7 +257,7 @@ class SchedulerSettings(DomainModel):
                 continue
             source = (
                 execution.source_id
-                if isinstance(execution, (CollectionJob, ECBCaptureJob))
+                if isinstance(execution, (CollectionJob, ECBCaptureJob, GDELTCaptureJob))
                 else execution.request.market.source_id
             )
             assert job.provider is not None
@@ -297,7 +306,7 @@ class ScheduledWork(DomainModel):
 class JobReport(DomainModel):
     job_id: Id
     run_id: Id
-    job_type: Literal["COLLECTION", "RETENTION", "BACKFILL", "ECB_CAPTURE"]
+    job_type: Literal["COLLECTION", "RETENTION", "BACKFILL", "ECB_CAPTURE", "GDELT_CAPTURE"]
     scheduled_at: Instant
     started_at: Instant
     finished_at: Instant

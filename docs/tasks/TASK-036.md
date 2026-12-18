@@ -17,5 +17,5 @@ Zero на 0,013% при пороге 2%; парный интервал вклю�
 
 [ML Experiment Diagnostics](../research/ML-EXPERIMENT-DIAGNOSTICS.md) описывает
 проверку прогнозов, режимов, винтажей и план второго эксперимента. Статус DONE.
-[ML Experiment II](../research/ML-EXPERIMENT-II-RESULTS.md) — REVIEW, отдельный
+[ML Experiment II](../research/ML-EXPERIMENT-II-RESULTS.md) — DONE, отдельный
 исследовательский прогон по трём новым целям.

@@ -1,6 +1,6 @@
 # ML Experiment II — результаты ECB
 
-**Статус — REVIEW · 18.12.2026.** [План](ML-EXPERIMENT-II-PLAN.json) ·
+**Статус — DONE · 18.12.2026.** Владелец принял исследовательский результат. [План](ML-EXPERIMENT-II-PLAN.json) ·
 [Протокол, зарегистрированный до прогона](ML-EXPERIMENT-II-PROTOCOL.md).
 
 Источник: ECB statistics. Train 2010–2019, внутренние фолды 2017–2019.
