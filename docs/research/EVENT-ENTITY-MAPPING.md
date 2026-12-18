@@ -1,6 +1,8 @@
 # Event Relevance & Entity Mapping
 
-**Статус — REVIEW.** Предыдущий [аудит классификации](EVENT-CLASSIFICATION-AUDIT.md)
+**Статус — DONE, техническая приёмка.** Качество сортировки пока не подтверждено.
+См. [независимую оценку](EXPERT-EVENT-CLASSIFICATION.md).
+Предыдущий [аудит классификации](EVENT-CLASSIFICATION-AUDIT.md)
 принят. Архитектурная основа — [ADR-066](../decisions/ADR-066-event-driven-multi-model.md).
 
 ## Справочник и применение
