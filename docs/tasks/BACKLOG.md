@@ -464,7 +464,8 @@
 - **GDELT Enrichment Final Evaluation — DONE.** [Проверка 188 UNKNOWN](../research/GDELT-FINAL.md) поддерживает выборочное расширение с независимой проверкой. Рабочий классификатор сохранён.
 - **Universal Event Processing Strategy — DONE.** [ADR-067](../decisions/ADR-067-universal-event-processing.md) принят. Реализация требует отдельного решения.
 
-- **Этап A — REVIEW.** [Снимок многометочной классификации](../research/EVENT-PROCESSOR-STAGE-A.md). Аудит A.1 — DONE. [Многомерный профиль A.2](../research/EVENT-PROCESSOR-STAGE-A2.md) — REVIEW. Основные карточки TASK-053/054 сохраняют собственные критерии приёмки.
+- **Этап A — DONE.** [Снимок многометочной классификации](../research/EVENT-PROCESSOR-STAGE-A.md). Аудит A.1 — DONE. [Многомерный профиль A.2](../research/EVENT-PROCESSOR-STAGE-A2.md) — DONE.
+- **Этап B.1 — REVIEW.** [Аудит идентификации событий и участников](../research/EVENT-PROCESSOR-STAGE-B1.md). Основные карточки TASK-053/054 сохраняют собственные критерии приёмки.
 
 ### TASK-055
 

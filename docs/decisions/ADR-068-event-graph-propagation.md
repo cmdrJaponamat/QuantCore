@@ -4,7 +4,7 @@
 архитектурную ревизию и научную библиотеку. Детальные пороги и этапы
 исследований требуют отдельного согласования. База архитектурного аудита
 — `68fcd56`. [Аудит данных TASK-052](../research/GDELT-EVENT-GRAPH-AUDIT.md)
-принят. [Классификация этапа A](../research/EVENT-PROCESSOR-STAGE-A.md) представлена на REVIEW.
+принят. [Классификация этапа A](../research/EVENT-PROCESSOR-STAGE-A.md) и [профиль A.2](../research/EVENT-PROCESSOR-STAGE-A2.md) приняты.
 
 ## Почему меняем подход
 

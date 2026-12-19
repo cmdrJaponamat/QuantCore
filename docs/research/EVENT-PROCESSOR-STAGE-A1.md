@@ -1,7 +1,7 @@
 # A.1 · Аудит качества Event Processor
 
 **DONE · 19.12.2026 · база f4bff72.** Владелец принял аудит.
-[Изменения этапа A.2](EVENT-PROCESSOR-STAGE-A2.md) представлены на REVIEW.
+[Изменения этапа A.2](EVENT-PROCESSOR-STAGE-A2.md) приняты.
 Проверены шесть семидневных окон до конца 2022 года и отдельная
 разрешённая выборка GKG. Атрибуция — [The GDELT Project](https://www.gdeltproject.org/).
 [Классификация этапа A](EVENT-PROCESSOR-STAGE-A.md)
