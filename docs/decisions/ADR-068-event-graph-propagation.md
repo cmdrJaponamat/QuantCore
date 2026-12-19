@@ -93,3 +93,5 @@ LLM, GPU, платные API и новые зависимости в план н
 
 [Аудит и протокол проверки](../research/EVENT-GRAPH-PROTOCOL.md)
 · [Этапы и зависимости](../ROADMAP.md#optimization-v)
+
+· [Научная библиотека для выборочного изучения](../research/library/INDEX.md)
