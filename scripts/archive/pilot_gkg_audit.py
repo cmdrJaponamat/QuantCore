@@ -13,12 +13,12 @@ from zipfile import ZipFile
 
 import httpx
 
-from quantcore.adapters.gdelt_pilot import ATTRIBUTION, BASE_URL, POLICY
+from quantcore.adapters.gdelt_pilot import ATTRIBUTION, BASE_URL
 from quantcore.core.artifacts import checked_zip_member
-from quantcore.core.enums import DataPermission
 from quantcore.research.event_archive import publish, write_json
 from quantcore.research.event_processor import check_policy
 from quantcore.research.gkg_audit import (
+    AUDIT_POLICY,
     assess,
     metrics,
     project_gkg,
@@ -30,14 +30,6 @@ from quantcore.research.historical_events import parse_event, parse_mention
 SUFFIXES = {"A": ".export.CSV", "B": ".mentions.CSV", "C": ".gkg.csv"}
 MIB = 1024**2
 STAGES = ("A", "B", "C")
-AUDIT_POLICY = POLICY.model_copy(
-    update={
-        "usage_policy_id": "gdelt-audit-structured-v1",
-        "dataset_scope": "gdelt-v2-events-mentions-gkg-structured-audit",
-        "derived_data_allowed": DataPermission.ALLOWED,
-        "export_allowed": DataPermission.ALLOWED,
-    }
-)
 
 
 def fetch(client, member, scratch, budget):

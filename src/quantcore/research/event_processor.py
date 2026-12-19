@@ -56,8 +56,10 @@ def check_policy(policy: DataUsagePolicy, received: datetime, now: datetime) -> 
         raise StoragePolicyError("EVENT_PROCESSOR_REQUIRES_MANAGED_RETENTION")
 
 
-def build_profiles(db, rules: Rules, cutoff: datetime, policies: dict, now: datetime) -> None:
-    """Consume the source-neutral `event_deliveries` relation and build three tables."""
+def build_event_profiles(
+    db, novelty_days: int, cutoff: datetime, policies: dict, now: datetime
+) -> None:
+    """Build members and profiles using the existing reconciliation and grouping."""
     if cutoff.utcoffset() is None or cutoff > now:
         raise ValueError("EVENT_INVALID_CUTOFF")
     for policy_id, latest in db.execute(
@@ -123,8 +125,13 @@ def build_profiles(db, rules: Rules, cutoff: datetime, policies: dict, now: date
           +len(sectors)+len(instruments)>0 THEN earlier_groups=0 END AS novel_within_batch
         FROM history
     """,
-        [rules.novelty_days],
+        [novelty_days],
     )
+
+
+def build_profiles(db, rules: Rules, cutoff: datetime, policies: dict, now: datetime) -> None:
+    """Reproduce the legacy instrument-specific snapshot."""
+    build_event_profiles(db, rules.novelty_days, cutoff, policies, now)
     db.execute("""
         CREATE TEMP TABLE rules(instrument VARCHAR PRIMARY KEY, countries VARCHAR[],
           currencies VARCHAR[], organizations VARCHAR[], sectors VARCHAR[],

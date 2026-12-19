@@ -1,0 +1,68 @@
+{
+  "version": "gdelt-event-domains-v1",
+  "domains": [
+    "economy",
+    "economy.cooperation",
+    "economy.aid",
+    "economy.sanctions",
+    "economy.trade",
+    "economy.employment",
+    "politics",
+    "politics.diplomacy",
+    "politics.protest",
+    "security",
+    "security.force_posture",
+    "security.armed_conflict",
+    "humanitarian",
+    "humanitarian.aid",
+    "economy.monetary_policy",
+    "economy.inflation"
+  ],
+  "cameo": {
+    "05": [
+      "politics.diplomacy"
+    ],
+    "061": [
+      "economy.cooperation"
+    ],
+    "071": [
+      "economy.aid"
+    ],
+    "073": [
+      "humanitarian.aid"
+    ],
+    "14": [
+      "politics.protest"
+    ],
+    "15": [
+      "security.force_posture"
+    ],
+    "163": [
+      "economy.sanctions",
+      "politics.diplomacy"
+    ],
+    "19": [
+      "security.armed_conflict"
+    ],
+    "20": [
+      "security.armed_conflict"
+    ]
+  },
+  "themes": {
+    "ECON_FREETRADE": [
+      "economy.trade"
+    ],
+    "WB_2747_UNEMPLOYMENT": [
+      "economy.employment"
+    ],
+    "WB_444_MONETARY_POLICY": [
+      "economy.monetary_policy"
+    ],
+    "WB_442_INFLATION": [
+      "economy.inflation"
+    ],
+    "ECON_INFLATION": [
+      "economy.inflation"
+    ]
+  }
+}

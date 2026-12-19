@@ -2,7 +2,9 @@
 
 ## В разработке
 
-- TASK-052 — REVIEW. [Аудит GDELT](research/GDELT-EVENT-GRAPH-AUDIT.md) проверил покрытие, качество времени, назначение Mentions/GKG и искажения отбора. Численные пороги представлены для согласования.
+- Event Processor, этап A — REVIEW. [Неотфильтрованный снимок классификации](research/EVENT-PROCESSOR-STAGE-A.md), структурированные признаки и их происхождение.
+
+- TASK-052 — DONE. [Аудит GDELT](research/GDELT-EVENT-GRAPH-AUDIT.md) проверил покрытие, качество времени, назначение Mentions/GKG и искажения отбора. Численные пороги представлены для согласования.
 
 - Научная библиотека Event Graph & Propagation Strategy — DONE. [Каталог версий, прав и полных текстов](research/library/INDEX.md).
 

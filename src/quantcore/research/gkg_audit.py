@@ -7,6 +7,18 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from quantcore.adapters.gdelt_pilot import POLICY
+from quantcore.core.enums import DataPermission
+
+AUDIT_POLICY = POLICY.model_copy(
+    update={
+        "usage_policy_id": "gdelt-audit-structured-v1",
+        "dataset_scope": "gdelt-v2-events-mentions-gkg-structured-audit",
+        "derived_data_allowed": DataPermission.ALLOWED,
+        "export_allowed": DataPermission.ALLOWED,
+    }
+)
+
 
 @dataclass(frozen=True)
 class Document:
