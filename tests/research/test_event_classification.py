@@ -1,6 +1,7 @@
 """Contract checks for the unfiltered classification snapshot."""
 
 import hashlib
+import importlib
 import json
 import sqlite3
 from datetime import UTC, date, datetime
@@ -12,12 +13,6 @@ from quantcore.research.entity_mapping import EntityCatalog
 from quantcore.research.event_classification import Taxonomy
 from quantcore.research.gkg_audit import AUDIT_POLICY
 from quantcore.storage.base import StoragePolicyError
-from scripts.process_event_archive import (
-    DEFAULT_TAXONOMY,
-    PROCESSING_POLICY,
-    process,
-    read_document_evidence,
-)
 
 PACKAGE = "1" * 64
 DAY = date(2022, 6, 15)
@@ -26,7 +21,13 @@ DOCUMENT_POLICY = AUDIT_POLICY.usage_policy_id
 
 
 @pytest.fixture
-def archive(tmp_path):
+def runner(monkeypatch):
+    monkeypatch.syspath_prepend(".")
+    return importlib.import_module("scripts.process_event_archive")
+
+
+@pytest.fixture
+def archive(tmp_path, runner):
     root = tmp_path / "archive"
     part = root / "events/2022-06/20220615/events.parquet"
     part.parent.mkdir(parents=True)
@@ -48,7 +49,7 @@ def archive(tmp_path):
               ) events(source_id,event_code,category,country1,country2,kind)
             ) TO ? (FORMAT PARQUET)
             """,
-            [PACKAGE, PROCESSING_POLICY.usage_policy_id, RECEIVED, RECEIVED, str(part)],
+            [PACKAGE, runner.PROCESSING_POLICY.usage_policy_id, RECEIVED, RECEIVED, str(part)],
         )
     with sqlite3.connect(root / "ingest.sqlite3") as db:
         db.execute("CREATE TABLE parts (name VARCHAR, month VARCHAR, payload VARCHAR)")
@@ -56,7 +57,7 @@ def archive(tmp_path):
         row = dict(
             name=name,
             month="2022-06",
-            policy=PROCESSING_POLICY.usage_policy_id,
+            policy=runner.PROCESSING_POLICY.usage_policy_id,
             parquet_sha256=hashlib.sha256(part.read_bytes()).hexdigest(),
             received_at=RECEIVED,
         )
@@ -91,7 +92,7 @@ def write_documents(path, *docs):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def test_full_snapshot_lineage_and_cutoff(tmp_path, archive):
+def test_full_snapshot_lineage_and_cutoff(tmp_path, archive, runner):
     docs = tmp_path / "docs.jsonl"
     digest = write_documents(
         docs,
@@ -101,13 +102,13 @@ def test_full_snapshot_lineage_and_cutoff(tmp_path, archive):
     )
     for hour in (12, 13):
         output = tmp_path / f"snapshot-{hour}"
-        stats = process(
+        stats = runner.process(
             archive,
             output,
             None,
             DAY,
             DAY,
-            entity_catalog=DEFAULT_TAXONOMY.with_name("EVENT-ENTITY-CATALOG.json"),
+            entity_catalog=runner.DEFAULT_TAXONOMY.with_name("EVENT-ENTITY-CATALOG.json"),
             documents_path=docs,
             documents_sha256=digest,
             cutoff_at=datetime(2026, 12, 18, hour, tzinfo=UTC),
@@ -165,21 +166,21 @@ def test_full_snapshot_lineage_and_cutoff(tmp_path, archive):
             """).fetchall() == ([] if hour == 12 else [("2" * 64, "4" * 64)])
 
 
-def test_document_permission_and_integrity(tmp_path):
+def test_document_permission_and_integrity(tmp_path, runner):
     path = tmp_path / "evidence.jsonl"
     digest = write_documents(path, evidence(gkg_policy="unknown"))
     now = datetime(2026, 12, 19, tzinfo=UTC)
     with pytest.raises(ValueError, match="INTEGRITY"):
-        read_document_evidence(path, "0" * 64, now)
+        runner.read_document_evidence(path, "0" * 64, now)
     with pytest.raises(StoragePolicyError, match="GKG_POLICY"):
-        read_document_evidence(path, digest, now)
+        runner.read_document_evidence(path, digest, now)
     digest = write_documents(path, evidence(gkg_package=None))
     with pytest.raises(ValueError, match="INVALID_LINEAGE"):
-        read_document_evidence(path, digest, now)
+        runner.read_document_evidence(path, digest, now)
 
 
-def test_catalog_competing_currency_associations(tmp_path, archive):
-    data = json.loads(DEFAULT_TAXONOMY.with_name("EVENT-ENTITY-CATALOG.json").read_bytes())
+def test_catalog_competing_currency_associations(tmp_path, archive, runner):
+    data = json.loads(runner.DEFAULT_TAXONOMY.with_name("EVENT-ENTITY-CATALOG.json").read_bytes())
     original = next(row for row in data["edges"] if row["id"] == "us-usd")
     data["edges"].append(
         original
@@ -188,7 +189,7 @@ def test_catalog_competing_currency_associations(tmp_path, archive):
     catalog = tmp_path / "catalog.json"
     catalog.write_text(EntityCatalog.model_validate(data).model_dump_json())
     out = tmp_path / "snapshot"
-    process(archive, out, None, DAY, DAY, entity_catalog=catalog)
+    runner.process(archive, out, None, DAY, DAY, entity_catalog=catalog)
     with duckdb.connect() as db:
         rows = db.execute(
             """
@@ -206,10 +207,10 @@ def test_taxonomy_requires_declared_ancestry(domains):
         Taxonomy(version="test", domains=domains, cameo={}, themes={})
 
 
-def test_explicit_legacy_mode_still_writes_original_artifacts(tmp_path, archive):
-    rules = DEFAULT_TAXONOMY.with_name("EVENT-PROCESSOR-RULES.json")
+def test_explicit_legacy_mode_still_writes_original_artifacts(tmp_path, archive, runner):
+    rules = runner.DEFAULT_TAXONOMY.with_name("EVENT-PROCESSOR-RULES.json")
     out = tmp_path / "legacy"
-    stats = process(archive, out, rules, DAY, DAY)
+    stats = runner.process(archive, out, rules, DAY, DAY)
     manifest = json.loads((out / "manifest.json").read_bytes())
     assert manifest["version"] == "deterministic-event-v2"
     assert set(manifest["artifacts"]) == {
@@ -220,10 +221,10 @@ def test_explicit_legacy_mode_still_writes_original_artifacts(tmp_path, archive)
     assert sum(stats["relevance"].values()) == 3 * 8
 
 
-def test_snapshot_cutoff_excludes_later_source_package(tmp_path, archive):
+def test_snapshot_cutoff_excludes_later_source_package(tmp_path, archive, runner):
     out = tmp_path / "too-early"
     with pytest.raises(ValueError, match="EVENT_NO_VERIFIED_INPUT"):
-        process(
+        runner.process(
             archive,
             out,
             None,
