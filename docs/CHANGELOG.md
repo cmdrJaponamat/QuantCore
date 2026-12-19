@@ -2,9 +2,11 @@
 
 ## В разработке
 
-- Научная библиотека Event Graph & Propagation Strategy — REVIEW. [Каталог версий, прав и полных текстов](research/library/INDEX.md).
+- TASK-052 — REVIEW. [Аудит GDELT](research/GDELT-EVENT-GRAPH-AUDIT.md) проверил покрытие, качество времени, назначение Mentions/GKG и искажения отбора. Численные пороги представлены для согласования.
 
-- Optimization V — REVIEW. [ADR-068](decisions/ADR-068-event-graph-propagation.md) уточняет ADR-066/067. Подготовлены аудит кода, контракты графов и этапы проверки событийного прогноза. Реализация не начата.
+- Научная библиотека Event Graph & Propagation Strategy — DONE. [Каталог версий, прав и полных текстов](research/library/INDEX.md).
+
+- Архитектурная ревизия Optimization V — DONE. [ADR-068](decisions/ADR-068-event-graph-propagation.md) уточняет ADR-066/067. Подготовлены аудит кода, контракты графов и этапы проверки событийного прогноза. Реализация не начата.
 
 - Optimization IV: Module Decomposition — DONE. Выделены запросы к снимкам, проверки покрытия, репозиторий PostgreSQL, чтение состояния, проверка ответов, исполнение заданий, кэш синхронизации и отчёт об импорте. [Карта точек входа](../PROJECT_MAP.md)
 
