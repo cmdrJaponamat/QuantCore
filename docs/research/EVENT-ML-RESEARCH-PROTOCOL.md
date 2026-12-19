@@ -3,6 +3,10 @@
 **Статус — DONE.** [ADR-066](../decisions/ADR-066-event-driven-multi-model.md).
 Далее предложен логический контракт. Пилот GDELT хранит только подмножество.
 
+Историческая редакция. Для Optimization V действует
+[ADR-068](../decisions/ADR-068-event-graph-propagation.md).
+Порядок A–D и обучение Event Impact ниже не задают текущий план.
+
 ## Контракт Event v1
 
 | Группа | Поля и ответственность |

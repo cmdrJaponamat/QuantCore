@@ -10,7 +10,8 @@
   входных полей, производных, обучения и публикации с
   [Data Usage Policy](../../../docs/data/DATA_USAGE_POLICY.md).
 - Сценарии, допуск к обучению и границы holdout определяют карточка
-  и актуальный протокол. Для Event Analysis, Forecast и Impact
-  используйте [ADR-066](../../../docs/decisions/ADR-066-event-driven-multi-model.md)
-  и [ADR-067](../../../docs/decisions/ADR-067-universal-event-processing.md).
+  и актуальный протокол. Для событий используйте
+  [ADR-066](../../../docs/decisions/ADR-066-event-driven-multi-model.md)
+  и [ADR-067](../../../docs/decisions/ADR-067-universal-event-processing.md)
+  с изменениями [ADR-068](../../../docs/decisions/ADR-068-event-graph-propagation.md).
   Эти инструкции также применяются к исследовательским скриптам и тестам.
