@@ -7,6 +7,7 @@
 Атрибуция — [The GDELT Project](https://www.gdeltproject.org/).
 [ADR-068](../decisions/ADR-068-event-graph-propagation.md)
 · [Аудит TASK-052](GDELT-EVENT-GRAPH-AUDIT.md)
+· [Ручная проверка и декомпозиция UNKNOWN, этап A.1](EVENT-PROCESSOR-STAGE-A1.md)
 
 ## Правила и исследовательский контракт
 

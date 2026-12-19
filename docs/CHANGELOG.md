@@ -2,6 +2,8 @@
 
 ## В разработке
 
+- Event Processor, этап A.1 — REVIEW. [Аудит качества](research/EVENT-PROCESSOR-STAGE-A1.md) с ручной оценкой, разбором UNKNOWN и проверкой структурированных признаков. Этап A сохраняет REVIEW.
+
 - Event Processor, этап A — REVIEW. [Неотфильтрованный снимок классификации](research/EVENT-PROCESSOR-STAGE-A.md), структурированные признаки и их происхождение.
 
 - TASK-052 — DONE. [Аудит GDELT](research/GDELT-EVENT-GRAPH-AUDIT.md) проверил покрытие, качество времени, назначение Mentions/GKG и искажения отбора. Численные пороги представлены для согласования.
