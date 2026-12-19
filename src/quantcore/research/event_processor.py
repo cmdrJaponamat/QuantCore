@@ -8,6 +8,7 @@ from pydantic import Field
 
 from quantcore.core.artifacts import file_sha256
 from quantcore.core.models import DataUsagePolicy, DomainModel, Id, Instant
+from quantcore.research.event_identity import IdentityDecision, identify, select_revisions
 from quantcore.storage.base import StoragePolicyError
 from quantcore.storage.policy import StoragePermission, authorize
 
@@ -57,9 +58,16 @@ def check_policy(policy: DataUsagePolicy, received: datetime, now: datetime) -> 
 
 
 def build_event_profiles(
-    db, novelty_days: int, cutoff: datetime, policies: dict, now: datetime
+    db,
+    novelty_days: int,
+    cutoff: datetime,
+    policies: dict,
+    now: datetime,
+    *,
+    window: tuple[date, date] | None = None,
+    decisions: tuple[IdentityDecision, ...] = (),
 ) -> None:
-    """Build members and profiles using the existing reconciliation and grouping."""
+    """Use versioned action identity for archive windows and preserve legacy replay."""
     if cutoff.utcoffset() is None or cutoff > now:
         raise ValueError("EVENT_INVALID_CUTOFF")
     for policy_id, latest in db.execute(
@@ -77,14 +85,21 @@ def build_event_profiles(
         raise ValueError("EVENT_INVALID_PROVENANCE")
     columns = {row[0] for row in db.execute("DESCRIBE event_deliveries").fetchall()}
     actor_direction = "actor_direction" if "actor_direction" in columns else "NULL::VARCHAR"
-    db.execute(
-        f"""
-        CREATE TEMP TABLE event_members AS
-        WITH revisions AS (
-            SELECT * FROM event_deliveries WHERE available_at <= ?
+    if window:
+        select_revisions(db, cutoff, *window)
+    else:
+        db.execute(
+            """
+            CREATE TEMP TABLE current_records AS
+            SELECT * FROM event_deliveries WHERE available_at<=?
             QUALIFY row_number() OVER (PARTITION BY source_identity ORDER BY
                 available_at DESC, received_at DESC, source_fingerprint DESC)=1
+        """,
+            [cutoff],
         )
+    db.execute(
+        f"""
+        CREATE TEMP TABLE {"legacy_members" if window else "event_members"} AS
         SELECT *, sha256(to_json(struct_pack(
             day := event_day, feed := cohort, class := category,
             subcategory := subcategory, assertion := assertion,
@@ -93,17 +108,22 @@ def build_event_profiles(
             actor_direction := {actor_direction},
             fallback := CASE WHEN len(countries)+len(currencies)+len(organizations)
               +len(sectors)+len(instruments)=0 THEN source_identity END
-        ))) AS event_id FROM revisions
-    """,
-        [cutoff],
+        ))) AS {"legacy_event_id" if window else "event_id"} FROM current_records
+    """
     )
+    if window:
+        identify(db, decisions, cutoff)
+        db.execute("DROP TABLE legacy_members")
+    db.execute("DROP TABLE current_records")
     db.execute(
-        """
-        CREATE TEMP TABLE event_profiles AS
-        WITH grouped AS (
-            SELECT event_id, event_day, category, subcategory, assertion, countries, currencies,
+        f"""
+        CREATE TEMP TABLE grouped_profiles AS
+            SELECT event_id, event_day, category,
+              CASE WHEN count(DISTINCT subcategory)=1 THEN min(subcategory) END subcategory,
+              assertion, countries, currencies,
               organizations, sectors, instruments, cohort,
-              min(available_at) first_available_at, max(available_at) available_at,
+              min(available_at) first_available_at,
+              max({"membership_at" if window else "available_at"}) available_at,
               max(published_at) FILTER (WHERE published_at IS NOT NULL) latest_known_publication,
               bool_and(pit_eligible) pit_eligible, count(*) reports,
               avg(tone) tone, max(conflict_class) conflict_class,
@@ -112,21 +132,35 @@ def build_event_profiles(
               max(mention_count) mentions_ceiling,
               CASE WHEN count(DISTINCT surprise)=1 THEN max(surprise) END surprise
             FROM event_members GROUP BY ALL
-        ), history AS (
+    """
+    )
+    if window:
+        # A partial batch cannot establish novelty. Keep these legacy columns explicitly null.
+        db.execute("""
+            CREATE TEMP TABLE event_profiles AS
+            SELECT *,NULL::BIGINT earlier_groups,NULL::BOOLEAN novel_within_batch
+            FROM grouped_profiles
+        """)
+    else:
+        db.execute(
+            """
+        CREATE TEMP TABLE event_profiles AS
+        WITH history AS (
             SELECT *, count(*) OVER (
               PARTITION BY category, subcategory, assertion, countries, currencies,
               organizations, sectors, instruments, cohort
               ORDER BY available_at RANGE BETWEEN to_days(?) PRECEDING
                 AND INTERVAL '1 microsecond' PRECEDING
             ) AS earlier_groups
-            FROM grouped
+            FROM grouped_profiles
         )
         SELECT *, CASE WHEN len(countries)+len(currencies)+len(organizations)
           +len(sectors)+len(instruments)>0 THEN earlier_groups=0 END AS novel_within_batch
         FROM history
-    """,
-        [novelty_days],
-    )
+        """,
+            [novelty_days],
+        )
+    db.execute("DROP TABLE grouped_profiles")
 
 
 def build_profiles(db, rules: Rules, cutoff: datetime, policies: dict, now: datetime) -> None:

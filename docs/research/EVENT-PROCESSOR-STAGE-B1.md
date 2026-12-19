@@ -1,6 +1,6 @@
 # B.1 · Идентификация событий и участников GDELT
 
-**REVIEW · 19.12.2026 · база 7877f0f.** Этапы A, A.1 и A.2 приняты.
+**DONE · 19.12.2026 · база 7877f0f.** Аудит принят. [Результаты B.2](EVENT-PROCESSOR-STAGE-B2.md). Этапы A, A.1 и A.2 приняты.
 [ADR-068](../decisions/ADR-068-event-graph-propagation.md) ·
 [Протокол](EVENT-GRAPH-PROTOCOL.md) · [Контракт A.2](EVENT-PROCESSOR-STAGE-A2.md)
 

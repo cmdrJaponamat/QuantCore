@@ -465,7 +465,8 @@
 - **Universal Event Processing Strategy — DONE.** [ADR-067](../decisions/ADR-067-universal-event-processing.md) принят. Реализация требует отдельного решения.
 
 - **Этап A — DONE.** [Снимок многометочной классификации](../research/EVENT-PROCESSOR-STAGE-A.md). Аудит A.1 — DONE. [Многомерный профиль A.2](../research/EVENT-PROCESSOR-STAGE-A2.md) — DONE.
-- **Этап B.1 — REVIEW.** [Аудит идентификации событий и участников](../research/EVENT-PROCESSOR-STAGE-B1.md). Основные карточки TASK-053/054 сохраняют собственные критерии приёмки.
+- **Этап B.1 — DONE.** [Аудит идентификации событий и участников](../research/EVENT-PROCESSOR-STAGE-B1.md).
+- **Этап B.2 — REVIEW.** [Версии наблюдений, участников, действий и стадий](../research/EVENT-PROCESSOR-STAGE-B2.md). Основные карточки TASK-053/054 сохраняют собственные критерии приёмки.
 
 ### TASK-055
 

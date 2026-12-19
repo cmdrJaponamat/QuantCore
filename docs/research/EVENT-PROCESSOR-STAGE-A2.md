@@ -29,6 +29,8 @@ gdelt-event-domains-v2. Старые конфигурации без actor_rules
 
 ## Контракт gdelt-event-profile-v1
 
+Здесь описан срез A.2. Для снимков с identity_contract см. [семантику идентификаторов B.2](EVENT-PROCESSOR-STAGE-B2.md).
+
 Манифест нового снимка с версией event-classification-v2 содержит
 profile_contract, event_time_precision, факт ретроспективного режима,
 времена cutoff и создания, хеши входов, таксономии, политик и файлов

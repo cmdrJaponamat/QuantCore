@@ -2,7 +2,9 @@
 
 ## В разработке
 
-- Event Processor, этап B.1 — REVIEW. [Аудит идентификации событий и участников](research/EVENT-PROCESSOR-STAGE-B1.md) и предложения к B.2. Группировка не менялась.
+- Event Processor, этап B.2 — REVIEW. [Идентификация](research/EVENT-PROCESSOR-STAGE-B2.md) с учётом поздних поставок, раздельными идентификаторами, позициями Mentions и журналом решений.
+
+- Event Processor, этап B.1 — DONE. [Аудит идентификации событий и участников](research/EVENT-PROCESSOR-STAGE-B1.md) и предложения к B.2. Группировка не менялась.
 
 - Event Processor, этап A.2 — DONE. [Правила и контракт многомерного профиля](research/EVENT-PROCESSOR-STAGE-A2.md), проверка на отдельной выборке и рекомендации к этапу B.
 

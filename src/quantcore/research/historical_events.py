@@ -148,9 +148,15 @@ def parse_mention(fields: list[str]) -> MentionRow:
     )
 
 
-def archive_lines(body: bytes, member: str) -> Iterator[list[str]]:
+def archive_lines(body: bytes, member: str, *, monthly: bool = False) -> Iterator[list[str]]:
     with ZipFile(BytesIO(body)) as archive:
-        entry = checked_zip_member(archive, member, MAX_EXPANDED, error="GDELT_ARCHIVE_SCHEMA")
+        entry = checked_zip_member(
+            archive,
+            member,
+            2_000_000_000 if monthly else MAX_EXPANDED,
+            error="GDELT_ARCHIVE_SCHEMA",
+            ignore_case=monthly,
+        )
         # No files extracted; encoded fields are used only for the allowlisted projection.
         with archive.open(entry) as blob, TextIOWrapper(blob, encoding="utf-8") as lines:
             for line in lines:

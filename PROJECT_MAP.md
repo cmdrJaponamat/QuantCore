@@ -9,7 +9,7 @@
 | Сбор и обработка | [adapters](src/quantcore/adapters/), [connectors](src/quantcore/connectors/), [collector](src/quantcore/collector/), [backfill](src/quantcore/backfill/), [quality](src/quantcore/quality/), [storage](src/quantcore/storage/) | [unit](tests/unit/), [integration](tests/integration/), [политика данных](docs/data/DATA_USAGE_POLICY.md) |
 | Запуск и диагностика | `quantcore`, [cli](src/quantcore/cli/), [scheduler](src/quantcore/scheduler/), [observability](src/quantcore/observability/), [развёртывание](deploy/), [скрипты](scripts/) | [README](README.md), [инструкции эксплуатации](docs/operations/) |
 | API, клиент и WoW | `quantcore-api`, [api](src/quantcore/api/), [personal](src/quantcore/personal/), [client](src/quantcore/client/), [аддон](addons/QuantCoreForever/) | [client](tests/client/), [contract](tests/contract/), [integration](tests/integration/), [архитектура API](docs/ARCHITECTURE.md#api-безопасность-и-синхронизация) |
-| Аналитика, события и ML | [библиотека](src/quantcore/research/), [исследовательские команды](scripts/research/), [снимок событий](scripts/process_event_archive.py) | [локальные правила](src/quantcore/research/AGENTS.md), [тесты](tests/research/), [протоколы и отчёты](docs/research/) |
+| Аналитика, события и ML | [библиотека](src/quantcore/research/), [исследовательские команды](scripts/research/), [подготовка полей GDELT](scripts/prepare_event_identity.py), [снимок событий](scripts/process_event_archive.py), [идентификация](src/quantcore/research/event_identity.py) | [локальные правила](src/quantcore/research/AGENTS.md), [тесты](tests/research/), [протоколы и отчёты](docs/research/) |
 
 | Публичная точка входа | Внутренние границы |
 | --- | --- |
