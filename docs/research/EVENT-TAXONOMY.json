@@ -1,5 +1,5 @@
 {
-  "version": "gdelt-event-domains-v1",
+  "version": "gdelt-event-domains-v2",
   "domains": [
     "economy",
     "economy.cooperation",
@@ -16,10 +16,27 @@
     "humanitarian",
     "humanitarian.aid",
     "economy.monetary_policy",
-    "economy.inflation"
+    "economy.inflation",
+    "politics.administrative_restrictions",
+    "politics.institutional_contact",
+    "politics.restrictive_measures",
+    "politics.verbal_support",
+    "security.mass_violence",
+    "security.violent_repression",
+    "security.assault",
+    "security.assault.sexual",
+    "justice",
+    "justice.litigation",
+    "justice.enforcement"
   ],
   "cameo": {
-    "05": [
+    "050": [
+      "politics.diplomacy"
+    ],
+    "052": [
+      "politics.verbal_support"
+    ],
+    "054": [
       "politics.diplomacy"
     ],
     "061": [
@@ -31,6 +48,12 @@
     "073": [
       "humanitarian.aid"
     ],
+    "081": [
+      "politics.administrative_restrictions"
+    ],
+    "115": [
+      "justice.litigation"
+    ],
     "14": [
       "politics.protest"
     ],
@@ -39,13 +62,25 @@
     ],
     "163": [
       "economy.sanctions",
-      "politics.diplomacy"
+      "politics.restrictive_measures"
+    ],
+    "173": [
+      "justice.enforcement"
+    ],
+    "175": [
+      "security.violent_repression"
+    ],
+    "182": [
+      "security.assault"
+    ],
+    "1821": [
+      "security.assault.sexual"
     ],
     "19": [
       "security.armed_conflict"
     ],
     "20": [
-      "security.armed_conflict"
+      "security.mass_violence"
     ]
   },
   "themes": {
@@ -64,5 +99,26 @@
     "ECON_INFLATION": [
       "economy.inflation"
     ]
-  }
+  },
+  "actor_rules": [
+    {
+      "id": "gov-reception",
+      "code": "043",
+      "actor1_kind": "government",
+      "actor2_kind": "government",
+      "domains": [
+        "politics.institutional_contact"
+      ]
+    },
+    {
+      "id": "gov-cross-border-endorsement",
+      "code": "051",
+      "actor1_kind": "government",
+      "actor2_kind": "government",
+      "distinct_countries": true,
+      "domains": [
+        "politics.institutional_contact"
+      ]
+    }
+  ]
 }

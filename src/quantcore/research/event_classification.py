@@ -9,12 +9,22 @@ from pydantic import Field, StringConstraints, model_validator
 from quantcore.core.models import DomainModel, Id, Instant
 from quantcore.research.entity_mapping import EntityCatalog
 
-CLASSIFICATION_VERSION = "event-classification-v1"
+CLASSIFICATION_VERSION = "event-classification-v2"
+PROFILE_CONTRACT = "gdelt-event-profile-v1"
 
 type Cameo = Annotated[str, StringConstraints(pattern=r"^[0-9]{2,4}$")]
 type Theme = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9_]{1,160}$")]
 type Category = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")]
 type Digest = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
+
+
+class ActorRule(DomainModel):
+    id: Id
+    code: Cameo
+    actor1_kind: Id
+    actor2_kind: Id
+    distinct_countries: bool = False
+    domains: tuple[Category, ...]
 
 
 class Taxonomy(DomainModel):
@@ -23,6 +33,7 @@ class Taxonomy(DomainModel):
     domains: tuple[Category, ...]
     cameo: dict[Cameo, tuple[Category, ...]]
     themes: dict[Theme, tuple[Category, ...]]
+    actor_rules: tuple[ActorRule, ...] = ()
 
     @model_validator(mode="after")
     def check_domains(self):
@@ -31,7 +42,13 @@ class Taxonomy(DomainModel):
             "." in key and key.rsplit(".", 1)[0] not in declared for key in declared
         ):
             raise ValueError("EVENT_TAXONOMY_INVALID_HIERARCHY")
-        for labels in (*self.cameo.values(), *self.themes.values()):
+        if len({r.id for r in self.actor_rules}) != len(self.actor_rules):
+            raise ValueError("EVENT_TAXONOMY_DUPLICATE_RULE")
+        for labels in (
+            *self.cameo.values(),
+            *self.themes.values(),
+            *(rule.domains for rule in self.actor_rules),
+        ):
             if not labels or len(set(labels)) != len(labels) or not declared.issuperset(labels):
                 raise ValueError("EVENT_TAXONOMY_UNKNOWN_DOMAIN")
         return self
@@ -92,6 +109,10 @@ def build_classifications(
         CREATE TEMP TABLE domain_rules (
             channel VARCHAR, code VARCHAR, leaf VARCHAR, label VARCHAR
         );
+        CREATE TEMP TABLE actor_rules (
+            rule_id VARCHAR, code VARCHAR, leaf VARCHAR, label VARCHAR,
+            actor1_kind VARCHAR, actor2_kind VARCHAR, distinct_countries BOOLEAN
+        );
         CREATE TEMP TABLE currency_rules (
             edge VARCHAR, country VARCHAR, currency VARCHAR, strength VARCHAR,
             valid_from DATE, valid_until DATE, required_topics VARCHAR[]
@@ -111,6 +132,13 @@ def build_classifications(
     ]
     if rules:
         db.executemany("INSERT INTO domain_rules VALUES (?, ?, ?, ?)", rules)
+    actor_rules = [
+        (rule.id, code, leaf, label, rule.actor1_kind, rule.actor2_kind, rule.distinct_countries)
+        for rule in taxonomy.actor_rules
+        for code, leaf, label in _rows({rule.code: rule.domains})
+    ]
+    if actor_rules:
+        db.executemany("INSERT INTO actor_rules VALUES (?, ?, ?, ?, ?, ?, ?)", actor_rules)
     if catalog and catalog.released_at <= cutoff:
         edges = [
             (
@@ -190,6 +218,19 @@ def build_classifications(
           r.label, 'CODE_RULE', 'event_code', m.event_code, r.code, r.leaf
         FROM event_members m JOIN domain_rules r
           ON r.channel='cameo' AND starts_with(m.event_code,r.code);
+
+        INSERT INTO event_classification_claims
+          (event_id,source_identity,source_fingerprint,axis,label,basis,source_field,
+           raw_value,rule_id,leaf)
+        SELECT m.event_id, m.source_identity, m.source_fingerprint, 'domain',
+          r.label, 'ACTOR_RULE',
+          CASE WHEN r.distinct_countries
+               THEN 'event_code,organization1_kind,organization2_kind,country1,country2'
+               ELSE 'event_code,organization1_kind,organization2_kind' END,
+          m.event_code, r.rule_id, r.leaf
+        FROM event_members m JOIN actor_rules r
+          ON m.event_code=r.code AND m.actor1_kind=r.actor1_kind AND m.actor2_kind=r.actor2_kind
+          AND (NOT r.distinct_countries OR m.actor1_country<>m.actor2_country);
 
         INSERT INTO event_classification_claims
           (event_id,source_identity,source_fingerprint,axis,label,role,basis,source_field,

@@ -2,7 +2,9 @@
 
 ## В разработке
 
-- Event Processor, этап A.1 — REVIEW. [Аудит качества](research/EVENT-PROCESSOR-STAGE-A1.md) с ручной оценкой, разбором UNKNOWN и проверкой структурированных признаков. Этап A сохраняет REVIEW.
+- Event Processor, этап A.2 — REVIEW. [Правила и контракт многомерного профиля](research/EVENT-PROCESSOR-STAGE-A2.md), проверка на отдельной выборке и рекомендации к этапу B.
+
+- Event Processor, этап A.1 — DONE. [Аудит качества](research/EVENT-PROCESSOR-STAGE-A1.md) с ручной оценкой, разбором UNKNOWN и проверкой структурированных признаков. Этап A сохраняет REVIEW.
 
 - Event Processor, этап A — REVIEW. [Неотфильтрованный снимок классификации](research/EVENT-PROCESSOR-STAGE-A.md), структурированные признаки и их происхождение.
 

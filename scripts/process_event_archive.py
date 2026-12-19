@@ -28,6 +28,7 @@ from quantcore.research.event_archive import (
 )
 from quantcore.research.event_classification import (
     CLASSIFICATION_VERSION,
+    PROFILE_CONTRACT,
     DocumentEvidence,
     Taxonomy,
     build_classifications,
@@ -100,12 +101,14 @@ def gdelt_relation(db, paths, start, end, *, classification=False):
         "event_base_code": "VARCHAR",
     }
     if classification:
-        optional.update(action_country_fips="VARCHAR", article_count="UBIGINT")
+        optional.update(action_country_fips="VARCHAR", article_count="UBIGINT", taxonomy="VARCHAR")
     direct = (
         "country1 AS actor1_country, country2 AS actor2_country, "
         "organization1_kind AS actor1_kind, organization2_kind AS actor2_kind, "
         "action_country_fips AS action_country, provider_added_day, event_base_code, "
-        "goldstein AS raw_goldstein, article_count,"
+        "goldstein AS raw_goldstein, article_count, taxonomy AS source_taxonomy, "
+        "CASE WHEN regexp_full_match(event_code,'[0-9]{2,4}') THEN left(event_code,2) END "
+        "AS cameo_root_code, NULL::VARCHAR AS actor1_id, NULL::VARCHAR AS actor2_id,"
         if classification
         else ""
     )
@@ -267,6 +270,8 @@ def process(
         else:
             manifest.update(
                 mode="retrospective",
+                profile_contract=PROFILE_CONTRACT,
+                event_time_precision="day",
                 taxonomy=taxonomy.version,
                 taxonomy_sha256=sha256(taxonomy_body).hexdigest(),
             )

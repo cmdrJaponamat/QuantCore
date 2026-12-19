@@ -5,12 +5,13 @@ import importlib
 import json
 import sqlite3
 from datetime import UTC, date, datetime
+from decimal import Decimal
 
 import duckdb
 import pytest
 
 from quantcore.research.entity_mapping import EntityCatalog
-from quantcore.research.event_classification import Taxonomy
+from quantcore.research.event_classification import Taxonomy, build_classifications
 from quantcore.research.gkg_audit import AUDIT_POLICY
 from quantcore.storage.base import StoragePolicyError
 
@@ -41,7 +42,10 @@ def archive(tmp_path, runner):
                 ? package_sha256, ? policy_id, DATE '2022-06-15' event_day,
                 ?::TIMESTAMPTZ received_at, ?::TIMESTAMPTZ available_at,
                 NULL::TIMESTAMPTZ published_at, false pit_eligible, 'reported_event' assertion,
-                'CA' action_country_fips
+                'CA' action_country_fips, 'cameo-fixture' taxonomy,
+                DATE '2022-06-16' provider_added_day, '010' event_base_code,
+                -1.250::DECIMAL(7,3) goldstein, -6.125000::DECIMAL(10,6) average_tone,
+                4::UBIGINT source_count, 7::UBIGINT mention_count, 5::UBIGINT article_count
               FROM (VALUES
                 (1, '163', 'reduced_relations', 'USA', 'CAN', 'government'),
                 (2, '010', 'statement', NULL, NULL, NULL),
@@ -117,6 +121,9 @@ def test_full_snapshot_lineage_and_cutoff(tmp_path, archive, runner):
         assert not (output / "event_relevance.parquet").exists()
         manifest = json.loads((output / "manifest.json").read_bytes())
         assert manifest["mode"] == "retrospective"
+        assert manifest["version"] == "event-classification-v2"
+        assert manifest["profile_contract"] == "gdelt-event-profile-v1"
+        assert manifest["event_time_precision"] == "day"
         assert manifest["documents_sha256"] == digest
         assert manifest["package_coverage"] == {
             "seen": ["20220615.export.CSV.zip"],
@@ -131,6 +138,28 @@ def test_full_snapshot_lineage_and_cutoff(tmp_path, archive, runner):
                 "event_classification_claims",
             ):
                 db.read_parquet(str(output / f"{table}.parquet")).create_view(table)
+            assert db.execute("""
+                SELECT event_code,cameo_root_code,event_base_code,actor1_id,actor2_id,
+                  action_country,provider_added_day,tone,raw_goldstein,article_count,
+                  reported_sources,mention_count,pit_eligible,published_at,source_taxonomy
+                FROM event_members WHERE source_id=2
+            """).fetchone() == (
+                "010",
+                "01",
+                "010",
+                None,
+                None,
+                "CA",
+                date(2022, 6, 16),
+                Decimal("-6.125000"),
+                Decimal("-1.250"),
+                5,
+                4,
+                7,
+                False,
+                None,
+                "cameo-fixture",
+            )
             assert db.execute("""
                 SELECT domains, context_state, context_domains, observed_documents,
                   enriched_documents, country_state, currency_state, interaction_types
@@ -151,7 +180,7 @@ def test_full_snapshot_lineage_and_cutoff(tmp_path, archive, runner):
                 FROM event_classifications c JOIN event_members m USING(event_id)
                 WHERE m.source_id=1
             """).fetchone() == (
-                ["economy", "economy.sanctions", "politics", "politics.diplomacy"],
+                ["economy", "economy.sanctions", "politics", "politics.restrictive_measures"],
                 [] if hour == 12 else ["CAD", "USD"],
                 "UNKNOWN" if hour == 12 else "ASSOCIATED",
             )
@@ -233,3 +262,67 @@ def test_snapshot_cutoff_excludes_later_source_package(tmp_path, archive, runner
             cutoff_at=datetime(2026, 12, 18, 11, tzinfo=UTC),
         )
     assert not out.exists()
+
+
+def test_audit_rules_preserve_ambiguity_and_require_same_member(runner):
+    taxonomy = Taxonomy.model_validate_json(runner.DEFAULT_TAXONOMY.read_bytes())
+    with duckdb.connect() as db:
+        db.execute("""
+            CREATE TABLE event_members AS
+            SELECT *, DATE '2022-06-15' event_day, 'interaction' category,
+              source AS source_identity, 'fingerprint' source_fingerprint,
+              NULL::VARCHAR action_country
+            FROM (VALUES
+               ('a','a','051','USA','CAN','government','government'),
+               ('b','b','051','USA','USA','government','government'),
+               ('c','c','043',NULL,'CAN','government','government'),
+               ('d','d1','043','USA','CAN','government',NULL),
+               ('d','d2','043','USA','CAN',NULL,'government'),
+               ('e','e','175',NULL,NULL,NULL,NULL),
+               ('f','f','1821',NULL,NULL,NULL,NULL),
+               ('g','g','203',NULL,NULL,NULL,NULL),
+               ('h','h','173',NULL,NULL,NULL,NULL),
+               ('i','i','057',NULL,NULL,NULL,NULL),
+               ('j','j','115',NULL,NULL,NULL,NULL),
+               ('k','k','081',NULL,NULL,NULL,NULL),
+               ('l','l','055',NULL,NULL,NULL,NULL),
+               ('m','m','051','USA',NULL,'government','government')
+            ) t(event_id,source,event_code,actor1_country,actor2_country,actor1_kind,actor2_kind);
+            CREATE TABLE event_profiles AS
+            SELECT DISTINCT event_id, event_day, category,
+              'feed' cohort, TIMESTAMPTZ '2026-12-18T12:00:00Z' available_at,
+              []::VARCHAR[] countries, []::VARCHAR[] organizations
+            FROM event_members;
+        """)
+        build_classifications(db, taxonomy, datetime(2026, 12, 19, tzinfo=UTC))
+        assert dict(
+            db.execute("""
+            SELECT event_id,domains FROM event_classifications ORDER BY 1
+        """).fetchall()
+        ) == {
+            "a": ["politics", "politics.institutional_contact"],
+            "b": [],
+            "c": ["politics", "politics.institutional_contact"],
+            "d": [],
+            "e": ["security", "security.violent_repression"],
+            "f": ["security", "security.assault", "security.assault.sexual"],
+            "g": ["security", "security.mass_violence"],
+            "h": ["justice", "justice.enforcement"],
+            "i": [],
+            "j": ["justice", "justice.litigation"],
+            "k": ["politics", "politics.administrative_restrictions"],
+            "l": [],
+            "m": [],
+        }
+        assert db.execute("""
+            SELECT source_identity, raw_value, rule_id, source_field
+            FROM event_classification_claims
+            WHERE event_id='a' AND basis='ACTOR_RULE' AND label='politics.institutional_contact'
+        """).fetchall() == [
+            (
+                "a",
+                "051",
+                "gov-cross-border-endorsement",
+                "event_code,organization1_kind,organization2_kind,country1,country2",
+            ),
+        ]

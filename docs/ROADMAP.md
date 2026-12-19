@@ -1,7 +1,7 @@
 # Дорожная карта QuantCore
 
 [Optimization V · Event Graph & Propagation Strategy](#optimization-v) — архитектурная ревизия DONE.
-Аудит TASK-052 — DONE. Этап A Event Processor — REVIEW.
+Аудит TASK-052 и этап A.1 — DONE. Этап A.2 Event Processor — REVIEW.
 
 **MASTER ROADMAP REVISION III: ML FIRST — DONE**
 
@@ -256,7 +256,7 @@ flowchart TD
 исследований ADR-066/067. Этапы 3–7 — отдельные исследовательские
 вехи внутри Optimization V без новых TASK-ID. Зависимость TASK-057
 от этапа 7 предусматривает допуск и подтверждённый результат событийной ветки.
-Аудит TASK-052 принят. [Этап A, классификация](research/EVENT-PROCESSOR-STAGE-A.md) представлен на REVIEW. Каждый переход требует результата предыдущего
+Аудит TASK-052 и этап A.1 приняты. [Этап A.2](research/EVENT-PROCESSOR-STAGE-A2.md) представлен на REVIEW. Каждый переход требует результата предыдущего
 этапа, [проверки критериев](research/EVENT-GRAPH-PROTOCOL.md#условия-перехода-и-остановки)
 и отдельного задания. При отрицательном результате зафиксировать
 предел применимости и остановить зависимую ветку.

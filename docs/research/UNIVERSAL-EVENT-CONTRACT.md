@@ -122,6 +122,7 @@ previous_revised и actual_revised. У ожидания хранить врем�
 утверждения и связь с документами. Границы доступности, состояния UNKNOWN
 и AMBIGUOUS, форматы и совместимость описаны в документации этапа A.
 [Event Processor, этап A](EVENT-PROCESSOR-STAGE-A.md)
+· [Текущий контракт профиля](EVENT-PROCESSOR-STAGE-A2.md#контракт-gdelt-event-profile-v1)
 
 
 1. На срезе выбрать только действующие версии разрешённых утверждений.
